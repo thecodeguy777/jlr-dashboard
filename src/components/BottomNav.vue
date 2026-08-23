@@ -1,6 +1,6 @@
 <template>
     <nav
-        class="fixed bottom-0 left-0 right-0 z-50 bg-white/10 backdrop-blur-md border-t border-white/10 shadow-xl flex justify-around items-center h-16">
+        class="fixed bottom-0 left-0 right-0 z-50 bg-white/10 backdrop-blur-md border-t border-white/10 shadow-xl flex justify-around items-center min-h-16 pb-[env(safe-area-inset-bottom)]">
         <!-- Home -->
         <button @click="goToHomeDashboard" class="flex flex-col items-center justify-center text-xs">
             <Home class="w-5 h-5" />
