@@ -3,21 +3,19 @@ import { ref, computed, onMounted, watch } from 'vue'
 import MetricCard from '../components/MetricCard.vue'
 import DeliveryBarChart from '../components/BarChart.vue'
 import ProductPieChart from '../components/ProductPieChart.vue'
-import DeliveryTable from '../components/DeliveryTable.vue'
-import DeliveryForm from '../components/DeliveryForm.vue'
+import DeliveryTallySheet from '../components/DeliveryTallySheet.vue'
 import { useDeliveries } from '../composables/useDeliveries'
 import { supabase } from '../lib/supabase'
-import { format } from 'date-fns'
+import { localToday, weekRange, addDaysStr } from '@/lib/dateRanges'
+
+// The shell (Summary.vue) owns the one date control on the page; this tab is
+// entirely scoped to the payroll week it is handed.
+const props = defineProps({
+  week: { type: String, default: () => weekRange(localToday()).saturday }
+})
 
 // State
-const level = ref('weekly')
-const selectedWeek = ref(null)
-const deliveryDate = ref(getCurrentDate())
 const isLoading = ref(true)
-const showForm = ref(false)
-const isEditing = ref(false)
-const editingId = ref(null)
-const showLogButton = ref(true)
 
 // Payroll and filtering state
 const workerNameFilter = ref('')
@@ -32,85 +30,35 @@ const showCharts = ref(true)
 const previousStockData = ref([])
 const currentStockData = ref([])
 
-const formData = ref({
-  worker_id: '', product_id: '', quantity: 1,
-  delivery_date: getCurrentDate(), notes: ''
-})
-
 // Composables
-const { deliveries, fetchDeliveries } = useDeliveries()
+const { deliveries } = useDeliveries()
 
 // Watchers
 onMounted(() => {
   watch(deliveries, () => { isLoading.value = false }, { immediate: true })
-  // Fetch stock data when deliveries change
-  watch([deliveries, level, deliveryDate], fetchStockData, { immediate: true })
+  // Fetch stock data when deliveries or the selected week change
+  watch([deliveries, () => props.week], fetchStockData, { immediate: true })
 })
 
 // Utility
-function getCurrentDate() {
-  const today = new Date()
-  return today.toISOString().split('T')[0]
+// 'yyyy-MM-dd' -> local Date, never UTC-shifted
+function formatDate(dateStr, options) {
+  const dt = new Date(String(dateStr) + 'T00:00:00')
+  if (isNaN(dt.getTime())) return dateStr
+  return dt.toLocaleDateString(undefined, options || { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
-function formatDate(date) {
-  return new Date(date).toLocaleDateString(undefined, {
-    month: 'short', day: 'numeric', year: 'numeric'
-  })
-}
-
-// Date Computations
-const selectedDate = computed(() => new Date(deliveryDate.value))
-
-const weekStart = computed(() => {
-  const date = new Date(selectedDate.value)
-  const start = new Date(date)
-  start.setDate(date.getDate() - date.getDay())
-  start.setHours(0, 0, 0, 0)
-  return start
-})
-
-const weekEnd = computed(() => {
-  const end = new Date(weekStart.value)
-  end.setDate(end.getDate() + 6)
-  end.setHours(23, 59, 59, 999)
-  return end
-})
-
-const monthStart = computed(() => new Date(selectedDate.value.getFullYear(), selectedDate.value.getMonth(), 1))
-
-const monthEnd = computed(() => {
-  const end = new Date(selectedDate.value.getFullYear(), selectedDate.value.getMonth() + 1, 1)
-  end.setMilliseconds(-1)
-  return end
-})
+// Date Computations — one payroll week, [Saturday .. Friday]
+const payWeek = computed(() => weekRange(props.week))
 
 // Stock fetching function
 async function fetchStockData() {
   if (!deliveries.value?.length) return
 
   try {
-    let startDate, endDate
-
-    if (level.value === 'weekly') {
-      startDate = format(weekStart.value, 'yyyy-MM-dd')
-      endDate = format(weekEnd.value, 'yyyy-MM-dd')
-    } else if (level.value === 'monthly') {
-      startDate = format(monthStart.value, 'yyyy-MM-dd')
-      endDate = format(monthEnd.value, 'yyyy-MM-dd')
-    } else {
-      startDate = deliveryDate.value
-      endDate = deliveryDate.value
-    }
-
-    // Calculate previous Saturday for stock comparison
-    // Use the existing week logic but get the Saturday before week start
-    const currentWeekStart = new Date(weekStart.value)
-    const prevSaturday = new Date(currentWeekStart)
-    prevSaturday.setDate(prevSaturday.getDate() - 1) // -1 day from week start to get previous Saturday
-    const prevWeekStr = format(prevSaturday, 'yyyy-MM-dd')
-
-
+    // bodega_stock.week_start is the payroll week's own Saturday (weekRange().start).
+    const startDate = payWeek.value.start
+    const prevWeekStr = payWeek.value.prevStart
 
     // Fetch previous stock (week before the current period)
     const { data: prevStock, error: prevError } = await supabase
@@ -120,7 +68,7 @@ async function fetchStockData() {
 
     // If no exact match for previous week, try to find the most recent stock before current period
     if (!prevStock || prevStock.length === 0) {
-      const { data: recentStock, error: recentError } = await supabase
+      const { data: recentStock } = await supabase
         .from('bodega_stock')
         .select('quantity, product_id, worker_id, week_start, products(name, category, price_per_unit)')
         .lt('week_start', startDate)
@@ -159,9 +107,69 @@ function getPreviousStockQuantity(workerId, productId) {
 
   const totalQuantity = stockItems.reduce((sum, item) => sum + (item.quantity || 0), 0)
 
-
-
   return totalQuantity
+}
+
+/* ------------------------------------------------- per-day editable stack */
+// Which days of the selected week already carry in-house deliveries. This is a
+// light dedicated query rather than a slice of useDeliveries(): the composable
+// only holds the last 3 months, and the shell can point at any week.
+const daysWithData = ref([])
+// Days the user opened by hand for a missed entry.
+const extraDays = ref([])
+const addDayValue = ref('')
+
+async function fetchDayList() {
+  const { start, end } = payWeek.value
+  const { data, error } = await supabase
+    .from('deliveries')
+    .select('delivery_date')
+    .gte('delivery_date', start)
+    .lte('delivery_date', end)
+
+  if (error) {
+    console.error('Error fetching in-house delivery days:', error)
+    return
+  }
+  daysWithData.value = [...new Set((data || []).map(r => r.delivery_date).filter(Boolean))]
+}
+
+onMounted(fetchDayList)
+watch(() => props.week, () => {
+  extraDays.value = []
+  addDayValue.value = ''
+  fetchDayList()
+})
+
+// Newest day first. Today always gets a table when it falls inside the week, so
+// daily entry always has somewhere to land.
+const stackDays = computed(() => {
+  const { start, end } = payWeek.value
+  const today = localToday()
+  const set = new Set([...daysWithData.value, ...extraDays.value])
+  if (today >= start && today <= end) set.add(today)
+  return [...set].filter(d => d >= start && d <= end).sort().reverse()
+})
+
+const missedDayOptions = computed(() => {
+  const { start } = payWeek.value
+  const days = []
+  for (let i = 0; i < 7; i++) days.push(addDaysStr(start, i))
+  return days.filter(d => !stackDays.value.includes(d))
+})
+
+function onAddDay(event) {
+  const value = event.target.value
+  const { start, end } = payWeek.value
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value) && value >= start && value <= end) {
+    if (!extraDays.value.includes(value)) extraDays.value = [...extraDays.value, value]
+  }
+  addDayValue.value = ''
+}
+
+// A save inside any day table can create the very first row for that day.
+function onTallySaved() {
+  fetchDayList()
 }
 
 // Data Filtering
@@ -210,21 +218,10 @@ const availableProducts = computed(() => {
 
 const filteredDeliveries = computed(() => {
   let results = Array.isArray(deliveries.value) ? deliveries.value : []
+  const { start, end } = payWeek.value
 
-  // Filter by date range
-  if (level.value === 'weekly') {
-    results = results.filter(d => {
-      const date = new Date(d.delivery_date)
-      return date >= weekStart.value && date <= weekEnd.value
-    })
-  } else if (level.value === 'monthly') {
-    results = results.filter(d => {
-      const date = new Date(d.delivery_date)
-      return date >= monthStart.value && date <= monthEnd.value
-    })
-  } else {
-    results = results.filter(d => d.delivery_date === deliveryDate.value)
-  }
+  // Filter to the selected payroll week (string compare — no timezone shift)
+  results = results.filter(d => d.delivery_date >= start && d.delivery_date <= end)
 
   // Filter by category
   results = results.filter(d => ['Single Walled', 'Double Walled', 'Miscellaneous'].includes(d.products?.category))
@@ -265,8 +262,6 @@ const payrollAnalysis = computed(() => {
     missingDataRecords: filteredDeliveries.value.filter(d => hasMissingData(d)),
     workerSummary: {}
   }
-
-
 
   // Group by worker for payroll summary
   filteredDeliveries.value.forEach(d => {
@@ -327,8 +322,6 @@ const payrollAnalysis = computed(() => {
     // NEW: Calculate net quantities and values (after stock deduction)
     const previousStockQty = getPreviousStockQuantity(workerId, productId)
 
-
-
     // Track stock deductions by product
     if (!analysis.workerSummary[workerName].stockDeductions[productName]) {
       analysis.workerSummary[workerName].stockDeductions[productName] = {
@@ -378,12 +371,9 @@ const payrollAnalysis = computed(() => {
 })
 
 // Labels
-const formattedDate = computed(() => formatDate(deliveryDate.value))
-
-const reportTitle = computed(() => {
-  if (level.value === 'weekly') return `📅 Pandi Weekly Report – ${formatDate(weekStart.value)} to ${formatDate(weekEnd.value)}`
-  if (level.value === 'monthly') return `📅 Pandi Monthly Report – ${formatDate(monthStart.value)} to ${formatDate(monthEnd.value)}`
-  return `📅 Pandi Daily Report – ${formattedDate.value}`
+const weekRangeLabel = computed(() => {
+  const opts = { day: 'numeric', month: 'short' }
+  return `${formatDate(payWeek.value.start, opts)} – ${formatDate(payWeek.value.end, opts)}`
 })
 
 // Metrics
@@ -452,46 +442,16 @@ const groupedDeliveries = computed(() => {
   return map
 })
 
-// Actions
-function handleNewEntry() {
-  resetForm()
-  showForm.value = true
-}
-
-function resetForm() {
-  formData.value = {
-    worker_id: '', product_id: '', quantity: 1,
-    delivery_date: getCurrentDate(), notes: ''
-  }
-  isEditing.value = false
-  showForm.value = false
-}
-
-async function handleSubmit(delivery) {
-  const { error } = await supabase.from('deliveries').insert({ ...delivery, status: 'delivered' })
-  if (!error) {
-    await fetchDeliveries()
-    resetForm()
-  }
-}
-
-async function deleteDelivery(id) {
-  const { error } = await supabase.from('deliveries').delete().eq('id', id)
-  if (!error) await fetchDeliveries()
-}
-
-function editDelivery(id, delivery) {
-  formData.value = {
-    worker_id: delivery.workers.id,
-    product_id: delivery.products.id,
-    quantity: delivery.quantity,
-    delivery_date: delivery.delivery_date,
-    notes: delivery.notes || ''
-  }
-  isEditing.value = true
-  editingId.value = id
-  showForm.value = true
-}
+// The record table is gone, but the payroll warnings it carried are not: only
+// the dates that actually have incomplete records still get a panel.
+const missingDataByDate = computed(() => {
+  const map = {}
+  Object.entries(groupedDeliveries.value).forEach(([date, rows]) => {
+    const bad = rows.filter(d => hasMissingData(d))
+    if (bad.length) map[date] = { total: rows.length, bad }
+  })
+  return map
+})
 
 // Helper function to get products with non-zero quantities
 function getNonZeroProducts(productBreakdown) {
@@ -540,34 +500,38 @@ function hasActiveFilters() {
 </script>
 
 <template>
-  <div class="px-6 pt-6 pb-24 space-y-8 xl:space-y-12">
+  <div class="pt-6 pb-4 space-y-8 xl:space-y-12">
     <div v-if="isLoading" class="text-white text-center py-10 text-lg italic">
       Loading deliveries...
     </div>
 
     <div v-else class="space-y-8 xl:space-y-12">
-      <!-- Tabs -->
-      <div class="flex space-x-4 text-white text-sm mb-4">
-        <button v-for="option in ['monthly', 'weekly', 'daily']" :key="option" :class="[
-          'px-4 py-2 rounded-full transition-all',
-          level === option
-            ? 'bg-blue-500 text-white font-semibold'
-            : 'bg-white/10 text-white/60 hover:bg-white/20'
-        ]" @click="level = option">
-          {{ option.charAt(0).toUpperCase() + option.slice(1) }}
-        </button>
+      <!-- Header (the week itself is chosen once, in the page header) -->
+      <div class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+        <div class="min-w-0">
+          <h2 class="text-xl font-black text-white tracking-[-.01em]">In-house deliveries</h2>
+          <p class="text-xs text-white/40">Week {{ weekRangeLabel }} · one editable table per day</p>
+        </div>
       </div>
 
+      <!-- Delivery tally stack: newest day first, one editable grid each -->
+      <div class="space-y-5">
+        <DeliveryTallySheet v-for="d in stackDays" :key="d" embedded source="inhouse" :day="d"
+          @saved="onTallySaved" />
 
-      <!-- Header -->
-      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 class="text-2xl font-bold text-white">
-            {{ reportTitle }}
-          </h1>
+        <!-- Add a missed day -->
+        <div
+          class="rounded-[20px] border border-dashed border-white/[.14] bg-white/[.02] px-[22px] py-4 flex flex-col sm:flex-row sm:items-center gap-3">
+          <label for="inhouse-add-day" class="text-[13px] font-bold text-white/55">
+            Missed a day? Open a table for it:
+          </label>
+          <input id="inhouse-add-day" type="date" :value="addDayValue" :min="payWeek.start" :max="payWeek.end"
+            :disabled="!missedDayOptions.length" @change="onAddDay"
+            class="bg-white/[.04] border border-white/[.14] text-white/80 text-[13px] font-bold rounded-[11px] px-3.5 min-h-[44px] outline-none disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-blue-400" />
+          <span v-if="!missedDayOptions.length" class="text-[13px] italic text-white/30">
+            Every day of this week already has a table.
+          </span>
         </div>
-        <input type="date" v-model="deliveryDate"
-          class="bg-white/10 text-white px-4 py-2 rounded-md border border-white/20" />
       </div>
 
       <!-- Filter Controls -->
@@ -741,8 +705,6 @@ function hasActiveFilters() {
       <div v-if="showPayrollSummary" class="bg-white/5 rounded-xl p-6">
         <h3 class="text-lg font-semibold text-white mb-4">👥 Worker Payroll Summary</h3>
 
-        <!-- Debug Info -->
-
         <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
           <div v-for="(worker, name) in payrollAnalysis.workerSummary" :key="name"
             class="bg-white/5 rounded-lg p-5 border border-white/10">
@@ -831,53 +793,29 @@ function hasActiveFilters() {
         </div>
       </div>
 
-      <!-- Delivery Table -->
-      <div class="space-y-6">
-        <div v-for="(deliveries, date) in groupedDeliveries" :key="date" class="bg-white/10 rounded-2xl p-6">
-          <div class="flex justify-between items-center mb-4">
-            <h2 class="text-lg font-semibold text-white">
-              {{ new Date(date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) }}
-            </h2>
+      <!-- Missing data warnings (the record table they used to sit on is gone) -->
+      <div class="space-y-4">
+        <div v-for="(group, date) in missingDataByDate" :key="date"
+          class="p-4 bg-yellow-500/10 border border-yellow-500/20 rounded-xl">
+          <div class="flex justify-between items-center mb-2">
+            <div class="text-yellow-300 text-sm font-medium">
+              ⚠️ Payroll Warning — {{ formatDate(date) }}
+            </div>
             <div class="flex gap-2 text-xs">
               <span class="bg-blue-500/20 text-blue-300 px-2 py-1 rounded-full">
-                {{ deliveries.length }} records
+                {{ group.total }} records
               </span>
-              <span v-if="deliveries.filter(d => hasMissingData(d)).length > 0"
-                class="bg-red-500/20 text-red-300 px-2 py-1 rounded-full">
-                {{deliveries.filter(d => hasMissingData(d)).length}} incomplete
+              <span class="bg-red-500/20 text-red-300 px-2 py-1 rounded-full">
+                {{ group.bad.length }} incomplete
               </span>
             </div>
           </div>
-
-          <!-- Missing data warning -->
-          <div v-if="deliveries.filter(d => hasMissingData(d)).length > 0"
-            class="mb-4 p-3 bg-yellow-500/10 border border-yellow-500/20 rounded-lg">
-            <div class="text-yellow-300 text-sm font-medium mb-1">⚠️ Payroll Warning</div>
-            <div class="text-yellow-200 text-xs">
-              {{deliveries.filter(d => hasMissingData(d)).length}} record(s) have missing data that may affect payroll
-              calculations.
-              Use the filters above to review and fix these issues.
-            </div>
+          <div class="text-yellow-200 text-xs">
+            {{ group.bad.length }} record(s) have missing data that may affect payroll calculations.
+            Use the filters above to review and fix these issues.
           </div>
-
-          <DeliveryTable :deliveries="deliveries" @edit="editDelivery" @delete="deleteDelivery" />
         </div>
       </div>
-
-
     </div>
-    <!-- ✅ Closed the v-else block properly -->
-
-    <!-- Delivery Modal -->
-    <transition enter-active-class="transition duration-300 ease-out" enter-from-class="opacity-0 scale-90"
-      enter-to-class="opacity-100 scale-100" leave-active-class="transition duration-200 ease-in"
-      leave-from-class="opacity-100 scale-100" leave-to-class="opacity-0 scale-90">
-      <div v-if="showForm" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
-        <DeliveryForm
-          class="w-full max-w-lg bg-gray-900 text-white p-6 rounded-2xl shadow-2xl overflow-y-auto max-h-[90vh]"
-          :delivery-date="deliveryDate" :edit-mode="isEditing" :form-data="formData" @submit="handleSubmit"
-          @cancel-edit="resetForm" />
-      </div>
-    </transition>
   </div>
 </template>
