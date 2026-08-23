@@ -28,3 +28,8 @@ dist-ssr
 
 # Vite temp files
 vite.config.js.timestamp-*
+
+# Local-only files
+nul
+JLR_2025_Archive_*.xlsx
+.claude/settings.local.json
