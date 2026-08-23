@@ -19,7 +19,12 @@ export const useUserStore = defineStore('user', {
   actions: {
     setUser(user) {
       this.user = user
-      this.role = user?.user_metadata?.role || null
+      // The real role lives in user_profiles (loaded by fetchUser). Auth
+      // metadata rarely carries one, so never let an auth event (token
+      // refresh, tab refocus) clobber an already-resolved role with null.
+      if (!this.role) {
+        this.role = user?.user_metadata?.role || null
+      }
     },
     async fetchUser() {
       try {

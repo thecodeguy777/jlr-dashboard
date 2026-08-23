@@ -5,7 +5,7 @@
     <div v-if="userStore.user"
       class="flex flex-col h-screen bg-gradient-to-br from-gray-900 via-gray-950 to-gray-800 text-white overflow-hidden">
       <!-- Main Content -->
-      <main class="flex-1 overflow-y-auto pb-16">
+      <main class="flex-1 overflow-y-auto pb-[calc(4rem+env(safe-area-inset-bottom))]">
         <router-view />
       </main>
 
@@ -84,15 +84,23 @@ onMounted(async () => {
 
   if (session?.user) {
     userStore.setUser(session.user)
+    // Make sure the role from user_profiles is loaded before the app renders
+    if (!userStore.role) await userStore.fetchUser()
   } else {
     userStore.clearUser()
   }
 
-  const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+  const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
     if (session?.user) {
       userStore.setUser(session.user)
-    } else {
+      // Defer the profile fetch out of this callback: awaiting supabase
+      // queries inside onAuthStateChange can deadlock the auth lock.
+      if (!userStore.role) setTimeout(() => userStore.fetchUser(), 0)
+    } else if (event === 'SIGNED_OUT') {
+      // Only an explicit sign-out clears state - transient null sessions
+      // during token refresh must not log the user out of the UI.
       userStore.clearUser()
+      router.push('/login')
     }
   })
 
