@@ -1,238 +1,571 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
-import PayrollEditor from '../components/PayrollEditor.vue'
+import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue'
 import { supabase } from '@/lib/supabase'
 import { format } from 'date-fns'
 
+// Money precision helper - PHP amounts are rounded to 2 decimals
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100
+
 const workers = ref([])
-const selectedWeek = ref(new Date().toISOString().split('T')[0])
-const showPayrollEditor = ref(false)
-const selectedWorker = ref(null)
+const selectedWeek = ref(format(new Date(), 'yyyy-MM-dd'))
 const isProcessing = ref(false)
 const isLoading = ref(false)
 const error = ref(null)
 const searchQuery = ref('')
 
-// Filtered workers based on search query
-const filteredWorkers = computed(() => {
-    if (!searchQuery.value.trim()) {
-        return workers.value
-    }
+// --- one-sheet / queue UI state -------------------------------------------
+const activeFilter = ref('all')          // 'all' | 'hours' | 'flag'
+const expandedId = ref(null)
+const queueIndex = ref(0)
+const skipped = reactive({})             // { [workerId]: { savings: 300, ... } } client-side only
+const drafts = reactive({})              // raw text buffers so typing "8." doesn't fight the model
+const autosaveState = reactive({})       // { [workerId]: 'saving' | 'saved' | 'error' }
+const warnDismissed = reactive({})       // { [workerId]: true } - "Deduct now"
 
-    const query = searchQuery.value.toLowerCase()
-    return workers.value.filter(worker =>
-        worker.name.toLowerCase().includes(query)
-    )
-})
-
-// Calculate week range based on selected date (Sunday to Saturday)
-const weekRange = computed(() => {
-    const date = new Date(selectedWeek.value)
-    
-    // Calculate Saturday of that week (week end)
-    const saturday = new Date(date)
-    const dayOfWeek = saturday.getDay()
-    const daysToSaturday = (6 - dayOfWeek + 7) % 7
-    saturday.setDate(saturday.getDate() + daysToSaturday)
-    saturday.setHours(0, 0, 0, 0)
-    
-    // Calculate Sunday (week start) - 6 days before Saturday
-    const sunday = new Date(saturday)
-    sunday.setDate(saturday.getDate() - 6)
-    
-    return {
-        start: sunday.toISOString().split('T')[0],
-        end: saturday.toISOString().split('T')[0]
-    }
-})
-
-// Computed properties
-const readyToCommit = computed(() => {
-    return workers.value.some(w => !w.confirmed_at)
-})
-
-// Methods
-function openPayrollEditor(worker) {
-    console.log('\n=== Opening PayrollEditor ===')
-    console.log('Raw worker data:', worker)
-    console.log('Worker rate fields:', {
-        inhouse_rate: worker.inhouse_rate,
-        assistant_rate: worker.assistant_rate,
-        hourly_rate: worker.hourly_rate,
-        regular_rate: worker.regular_rate
-    })
-    console.log('Previous stock:', worker.previous_stock)
-    console.log('Current stock:', worker.current_stock)
-    console.log('Deliveries:', worker.deliveries)
-    console.log('Hours data:', {
-        regular_hours: worker.regular_hours,
-        assistant_hours: worker.assistant_hours,
-        paid_by_hours: worker.paid_by_hours,
-        rates: {
-            regular: worker.regular_rate,
-            assistant: worker.assistant_rate
-        }
-    })
-
-    selectedWorker.value = {
-        ...worker,
-        week: worker.week_start,
-        position: 'Worker',
-        employee_id: worker.id,
-        inhouse_rate: worker.inhouse_rate || worker.hourly_rate || worker.regular_rate,  // Use the correct rate field
-        regular_rate: worker.inhouse_rate || worker.hourly_rate || worker.regular_rate,  // Also set regular_rate for backward compatibility
-        assistant_rate: worker.assistant_rate,
-        regular_hours: worker.regular_hours || 0,  // Ensure we pass the hours
-        assistant_hours: worker.assistant_hours || 0,
-        paid_by_hours: worker.paid_by_hours || { inhouse: 0, assistant: 0 },  // Ensure we pass paid_by_hours
-        gross: worker.gross,
-        deductions: worker.deductions || {},
-        allowances: worker.allowances || {},
-        commissions: worker.commissions || {},
-        savings: worker.savings,
-        total_savings: worker.total_savings,
-        loan_balance: worker.loan_balance,
-        previous_stock: worker.previous_stock,
-        current_stock: worker.current_stock,
-        deliveries: worker.deliveries
-    }
-
-    // Fetch payment history when opening editor
-    fetchPaymentHistory(worker.id).then(history => {
-        selectedWorker.value.paymentHistory = history
-    })
-
-    showPayrollEditor.value = true
+// --- display helpers -------------------------------------------------------
+function peso2(n) {
+    const v = Number(n) || 0
+    return (v < 0 ? '-₱' : '₱') + Math.abs(Math.round(v)).toLocaleString()
+}
+function num(n) {
+    return (Number(n) || 0).toLocaleString()
+}
+function parseNum(v) {
+    const n = parseFloat(String(v ?? '').replace(/[^0-9.]/g, ''))
+    return isNaN(n) ? 0 : n
+}
+function draftKey(workerId, field) {
+    return workerId + ':' + field
+}
+function draftValue(workerId, field, value) {
+    const k = draftKey(workerId, field)
+    if (drafts[k] !== undefined) return drafts[k]
+    return value ? String(value) : ''
+}
+function clearDraft(workerId, field) {
+    delete drafts[draftKey(workerId, field)]
 }
 
-async function handlePayrollSave(data) {
+// --- the single net-pay formula -------------------------------------------
+// net = pieces + hours pay + additions - deductions. Used by the row, the
+// queue card, the KPI sums and by what commit writes.
+function sumVals(obj, skipKeys = []) {
+    return Object.entries(obj || {})
+        .filter(([key]) => !skipKeys.includes(key))
+        .reduce((sum, [, val]) => sum + (Number(val) || 0), 0)
+}
+function additionsOf(worker) {
+    return round2(sumVals(worker.allowances) + sumVals(worker.commissions, ['labor']))
+}
+function deductionsOf(worker) {
+    return round2(sumVals(worker.deductions, ['loan_applied']))
+}
+function hoursPayOf(worker) {
+    const inh = (Number(worker.regular_hours) || 0) * (Number(worker.regular_rate) || 0)
+    const asst = (Number(worker.assistant_hours) || 0) * (Number(worker.assistant_rate) || 0)
+    return round2(inh + asst)
+}
+function recompute(worker) {
+    worker.hours_pay = hoursPayOf(worker)
+    worker.paid_by_hours = {
+        inhouse: round2((Number(worker.regular_hours) || 0) * (Number(worker.regular_rate) || 0)),
+        assistant: round2((Number(worker.assistant_hours) || 0) * (Number(worker.assistant_rate) || 0))
+    }
+    worker.total_hours = round2((Number(worker.regular_hours) || 0) + (Number(worker.assistant_hours) || 0))
+    worker.total_additions = additionsOf(worker)
+    worker.total_deductions = deductionsOf(worker)
+    worker.gross = round2((Number(worker.pieces) || 0) + worker.hours_pay)
+    worker.net = round2(
+        (Number(worker.pieces) || 0) + worker.hours_pay + worker.total_additions - worker.total_deductions
+    )
+}
+
+// Pre-fill the four deduction fields, but only for a worker that has no payout
+// deductions for this week yet (and is not already committed).
+function applyPrefill(worker) {
+    if (worker.confirmed_at) return
+    const hasExisting = Object.keys(worker.deductions || {}).some(k => k !== 'loan_applied')
+    if (hasExisting) return
+    const s = worker.suggested || {}
+    worker.deductions = {
+        savings: round2(s.savings || 0),
+        sss: round2(s.sss || 0),
+        loan: round2(s.loan || 0),
+        cash_advance: 0
+    }
+}
+
+function hydrateRows() {
+    workers.value.forEach(worker => {
+        applyPrefill(worker)
+        // Committed payouts keep their stored historical amounts (net_total,
+        // gross_income) from loadData - recomputing from live stock data could
+        // silently change what a past payroll shows as paid.
+        if (!worker.confirmed_at) recompute(worker)
+    })
+    if (queueIndex.value > workers.value.length - 1) {
+        queueIndex.value = Math.max(0, workers.value.length - 1)
+    }
+}
+
+// --- editing ---------------------------------------------------------------
+function setHours(worker, field, value) {
+    if (worker.confirmed_at) return
+    const clamped = Math.max(0, Math.min(120, parseNum(value)))
+    worker[field === 'inhouse' ? 'regular_hours' : 'assistant_hours'] = clamped
+    recompute(worker)
+    scheduleAutosave(worker)
+}
+function stepHours(worker, field, delta) {
+    if (worker.confirmed_at) return
+    const key = field === 'inhouse' ? 'regular_hours' : 'assistant_hours'
+    worker[key] = Math.max(0, Math.min(120, round2((Number(worker[key]) || 0) + delta)))
+    clearDraft(worker.id, field)
+    recompute(worker)
+    scheduleAutosave(worker)
+}
+function setAdditions(worker, value) {
+    if (worker.confirmed_at) return
+    worker.allowances = { ...(worker.allowances || {}), general: round2(parseNum(value)) }
+    recompute(worker)
+    scheduleAutosave(worker)
+}
+function setDeduction(worker, key, value) {
+    if (worker.confirmed_at) return
+    worker.deductions = { ...(worker.deductions || {}), [key]: round2(parseNum(value)) }
+    recompute(worker)
+    scheduleAutosave(worker)
+}
+
+// Skip / Include on the review queue. The remembered amount lives in memory
+// only - a skipped deduction is persisted as 0.
+function isSkipped(worker, key) {
+    return !!(skipped[worker.id] && skipped[worker.id][key] !== undefined)
+}
+function toggleSkip(worker, key) {
+    if (worker.confirmed_at) return
+    if (!skipped[worker.id]) skipped[worker.id] = {}
+    if (isSkipped(worker, key)) {
+        const remembered = skipped[worker.id][key]
+        delete skipped[worker.id][key]
+        setDeduction(worker, key, remembered)
+    } else {
+        skipped[worker.id][key] = Number(worker.deductions?.[key] || 0)
+        setDeduction(worker, key, 0)
+    }
+}
+
+// Negative net: shave deductions (loan first) until the worker is whole again.
+// Whatever is not collected simply stays on loans.balance for next week.
+function carryToNextWeek(worker) {
+    if (worker.confirmed_at) return
+    const order = ['loan', 'savings', 'sss', 'cash_advance']
+    for (const key of order) {
+        if ((Number(worker.net) || 0) >= 0) break
+        const current = Number(worker.deductions?.[key] || 0)
+        if (current <= 0) continue
+        const deficit = -(Number(worker.net) || 0)
+        worker.deductions = {
+            ...(worker.deductions || {}),
+            [key]: round2(Math.max(0, current - Math.min(current, deficit)))
+        }
+        recompute(worker)
+    }
+    scheduleAutosave(worker)
+}
+function deductNow(worker) {
+    warnDismissed[worker.id] = true
+}
+
+// --- autosave --------------------------------------------------------------
+// The editor modal is gone, so inline edits are written back on a debounce.
+const autosaveTimers = {}
+const autosaveInflight = {}
+
+function scheduleAutosave(worker) {
+    if (worker.confirmed_at) return
+    if (autosaveTimers[worker.id]) clearTimeout(autosaveTimers[worker.id])
+    autosaveTimers[worker.id] = setTimeout(() => {
+        autosaveTimers[worker.id] = null
+        saveDraft(worker)
+    }, 2000)
+}
+
+async function saveDraft(worker) {
+    if (worker.confirmed_at) return
+    if (autosaveInflight[worker.id]) {
+        // Something is already in flight - retry once it settles.
+        if (autosaveTimers[worker.id]) clearTimeout(autosaveTimers[worker.id])
+        autosaveTimers[worker.id] = setTimeout(() => {
+            autosaveTimers[worker.id] = null
+            saveDraft(worker)
+        }, 500)
+        return
+    }
+
+    autosaveInflight[worker.id] = true
+    autosaveState[worker.id] = 'saving'
     try {
-        console.log('Saving payout data:', data)
-        
-        const { error } = await supabase
+        // `labor` is display-only (derived from returns_summary) - never stored.
+        const commissionsToSave = { ...(worker.commissions || {}) }
+        delete commissionsToSave.labor
+
+        const { error: saveError } = await supabase
             .from('payouts')
             .upsert({
-                ...data,
+                employee_id: worker.id,
+                week_start: worker.week_start,
+                gross_income: worker.gross,
+                paid_by_hours: worker.paid_by_hours,
+                rate_snapshots: worker.rate_snapshots,
+                deductions: { ...(worker.deductions || {}) },
+                allowances: worker.allowances,
+                commissions: commissionsToSave,
+                net_total: worker.net,
+                returns_summary: worker.returns_summary,
                 status: 'pending',
-                confirmed_at: null  // Keep it null until committed
+                confirmed_at: null
             }, {
-                onConflict: 'employee_id,week_start'  // Use unique constraint on employee_id + week_start
+                onConflict: 'employee_id,week_start'
             })
 
-        if (error) throw error
-
-        console.log('Payout saved successfully')
-        showPayrollEditor.value = false
-        await loadData() // Reload data after save
+        if (saveError) throw saveError
+        autosaveState[worker.id] = 'saved'
     } catch (err) {
-        console.error('Failed to save payout:', err)
-        alert('Failed to save payout. Please try again.')
+        console.error(`Autosave failed for ${worker.name}:`, err)
+        autosaveState[worker.id] = 'error'
+    } finally {
+        autosaveInflight[worker.id] = false
+    }
+}
+
+// Anything still on the debounce has to land before a commit or a reload.
+async function flushAutosaves() {
+    const pendingIds = Object.keys(autosaveTimers).filter(id => autosaveTimers[id])
+    for (const id of pendingIds) {
+        clearTimeout(autosaveTimers[id])
+        autosaveTimers[id] = null
+        const worker = workers.value.find(w => String(w.id) === String(id))
+        if (worker) await saveDraft(worker)
+    }
+}
+
+onBeforeUnmount(() => {
+    Object.keys(autosaveTimers).forEach(id => {
+        if (autosaveTimers[id]) clearTimeout(autosaveTimers[id])
+    })
+})
+
+// Calculate week range based on selected date
+const weekRange = computed(() => {
+    // Convention (must match existing DB data): for the selected date's week,
+    // start = the previous Saturday (stock-count day), end = the Friday before
+    // the next stock count. payouts.week_start stores the Saturday date.
+    const [y, m, d] = selectedWeek.value.split('-').map(Number)
+    const date = new Date(Date.UTC(y, m - 1, d))
+    const daysToSaturday = (6 - date.getUTCDay() + 7) % 7
+    const saturday = new Date(date)
+    saturday.setUTCDate(date.getUTCDate() + daysToSaturday)
+    const end = new Date(saturday); end.setUTCDate(saturday.getUTCDate() - 1)   // Friday
+    const start = new Date(saturday); start.setUTCDate(saturday.getUTCDate() - 7) // previous Saturday
+    const iso = (dt) => dt.toISOString().split('T')[0]
+    return { start: iso(start), end: iso(end) }
+})
+
+// --- derived lists ---------------------------------------------------------
+const searchedWorkers = computed(() => {
+    if (!searchQuery.value.trim()) return workers.value
+    const query = searchQuery.value.toLowerCase()
+    return workers.value.filter(worker => worker.name.toLowerCase().includes(query))
+})
+
+const visibleRows = computed(() => {
+    return searchedWorkers.value.filter(worker => {
+        if (activeFilter.value === 'hours') {
+            return ((Number(worker.regular_hours) || 0) + (Number(worker.assistant_hours) || 0)) === 0
+        }
+        if (activeFilter.value === 'flag') return (Number(worker.net) || 0) < 0
+        return true
+    })
+})
+
+const needsHoursCount = computed(() => workers.value.filter(
+    w => ((Number(w.regular_hours) || 0) + (Number(w.assistant_hours) || 0)) === 0
+).length)
+const flaggedCount = computed(() => workers.value.filter(w => (Number(w.net) || 0) < 0).length)
+const committedCount = computed(() => workers.value.filter(w => w.confirmed_at).length)
+const readyCount = computed(() => workers.value.filter(w => !w.confirmed_at && (Number(w.net) || 0) > 0).length)
+const readyToCommit = computed(() => readyCount.value > 0)
+
+// Flatten a category → product → {quantity, value} stock map into totals,
+// used by the expanded row to justify the piece-pay number.
+function stockTotals(map) {
+    let pcs = 0
+    let value = 0
+    for (const category of Object.values(map || {})) {
+        for (const item of Object.values(category || {})) {
+            pcs += Number(item.quantity) || 0
+            value += Number(item.value) || 0
+        }
+    }
+    return { pcs, value: round2(value) }
+}
+
+const kpiPieces = computed(() => workers.value.reduce((s, w) => s + (Number(w.pieces) || 0), 0))
+const kpiGross = computed(() => workers.value.reduce((s, w) => s + (Number(w.gross) || 0), 0))
+const kpiHoursPay = computed(() => workers.value.reduce((s, w) => s + (Number(w.hours_pay) || 0), 0))
+const kpiHoursLogged = computed(() => workers.value.reduce(
+    (s, w) => s + (Number(w.regular_hours) || 0) + (Number(w.assistant_hours) || 0), 0
+))
+const kpiDeductions = computed(() => workers.value.reduce((s, w) => s + (Number(w.total_deductions) || 0), 0))
+// Cash that will actually be paid out: a negative-net worker gets ₱0 this
+// week (the shortfall carries), so negatives must not drag the total down.
+const kpiNet = computed(() => workers.value.reduce((s, w) => s + Math.max(0, Number(w.net) || 0), 0))
+
+const weekLabel = computed(() => {
+    const fmt = (iso) => {
+        const [y, m, d] = iso.split('-').map(Number)
+        return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', {
+            day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'
+        })
+    }
+    return `${fmt(weekRange.value.start)} to ${fmt(weekRange.value.end)}`
+})
+
+function loanHint(worker) {
+    return worker.loan_balance > 0
+        ? `Balance ${peso2(worker.loan_balance)} · 1/8 weekly`
+        : 'No loan'
+}
+function dedFields(worker) {
+    return [
+        { key: 'savings', label: 'Savings', hint: 'Carried from last payroll' },
+        { key: 'sss', label: 'SSS', hint: 'Optional' },
+        { key: 'loan', label: 'Loan payment', hint: loanHint(worker) },
+        { key: 'cash_advance', label: 'Cash advance', hint: 'This week only' }
+    ]
+}
+function queueDedFields(worker) {
+    return [
+        { key: 'savings', label: 'Savings', hint: 'Carried from last payroll' },
+        { key: 'loan', label: 'Loan payment', hint: loanHint(worker) },
+        { key: 'sss', label: 'SSS', hint: 'Optional' },
+        { key: 'cash_advance', label: 'Cash advance', hint: 'This week only' }
+    ]
+}
+function hasNothingEntered(worker) {
+    return ((Number(worker.regular_hours) || 0) + (Number(worker.assistant_hours) || 0)) === 0
+        && (Number(worker.pcs) || 0) === 0
+}
+function flagText(worker) {
+    if ((Number(worker.net) || 0) < 0) {
+        return 'Deductions exceed earnings by ' + peso2(-(Number(worker.net) || 0))
+    }
+    return 'Nothing entered yet — add hours or deliveries'
+}
+// Single entry point for every inline edit: keep the raw keystrokes in the
+// draft buffer so typing "8." isn't rewritten mid-word, then apply the value.
+function editField(worker, field, value) {
+    drafts[draftKey(worker.id, field)] = value
+    if (field === 'inhouse' || field === 'assistant') setHours(worker, field, value)
+    else if (field === 'additions') setAdditions(worker, value)
+    else if (field.startsWith('ded-')) setDeduction(worker, field.slice(4), value)
+}
+function toggleRow(worker) {
+    expandedId.value = expandedId.value === worker.id ? null : worker.id
+}
+
+// --- review queue ----------------------------------------------------------
+const queueWorker = computed(() => {
+    const queue = searchedWorkers.value
+    if (!queue.length) return null
+    return queue[Math.min(queueIndex.value, queue.length - 1)]
+})
+const queuePos = computed(() => Math.min(queueIndex.value, Math.max(0, searchedWorkers.value.length - 1)) + 1)
+const queuePct = computed(() => {
+    const total = searchedWorkers.value.length
+    if (!total) return '0%'
+    return Math.round((queuePos.value / total) * 100) + '%'
+})
+function queueNext() {
+    queueIndex.value = Math.min(Math.max(0, searchedWorkers.value.length - 1), queueIndex.value + 1)
+}
+function queueBack() {
+    queueIndex.value = Math.max(0, queueIndex.value - 1)
+}
+async function queueConfirm() {
+    const worker = queueWorker.value
+    if (!worker) return
+    if (!worker.confirmed_at) {
+        await commitWorker(worker)
+    }
+    queueNext()
+}
+
+// Shared commit logic used by both commitAll() and commitWorker().
+// Creates the payout row when it doesn't exist yet (the worker was never opened
+// in the editor), applies the loan repayment idempotently and syncs savings.
+async function commitSingleWorker(worker, now) {
+    // 1. Read how much loan repayment was already applied for this week, so a
+    //    re-commit after an edit doesn't deduct the loan balance twice.
+    const { data: priorPayout, error: priorError } = await supabase
+        .from('payouts')
+        .select('deductions')
+        .eq('employee_id', worker.id)
+        .eq('week_start', worker.week_start)
+        .maybeSingle()
+
+    if (priorError) {
+        console.error(`Failed to read existing payout for ${worker.name}:`, priorError)
+    }
+
+    const alreadyApplied = Number(priorPayout?.deductions?.loan_applied || 0)
+    const loanDeduction = Number(worker.deductions?.loan || 0)
+    const delta = round2(loanDeduction - alreadyApplied)
+
+    // `labor` is derived from returns_summary for display only - the editor
+    // never persists it, so keep it out of the stored commissions.
+    const commissionsToSave = { ...(worker.commissions || {}) }
+    delete commissionsToSave.labor
+
+    // 2. Create-or-update the payout row (a plain .update() matches zero rows
+    //    when the worker was never saved from the editor).
+    const { error: payoutError } = await supabase
+        .from('payouts')
+        .upsert({
+            employee_id: worker.id,
+            week_start: worker.week_start,
+            gross_income: worker.gross,
+            paid_by_hours: worker.paid_by_hours,
+            rate_snapshots: worker.rate_snapshots,
+            deductions: {
+                ...(worker.deductions || {}),
+                loan_applied: loanDeduction
+            },
+            allowances: worker.allowances,
+            commissions: commissionsToSave,
+            net_total: worker.net,
+            returns_summary: worker.returns_summary,
+            amount: worker.net,
+            status: 'confirmed',
+            confirmed_at: now
+        }, {
+            onConflict: 'employee_id,week_start'
+        })
+
+    if (payoutError) {
+        console.error(`Failed to commit payout for ${worker.name}:`, payoutError)
+        throw new Error(`Failed to commit payout for ${worker.name}`)
+    }
+
+    // 3. Apply only the difference to the loan balances, oldest loan first.
+    if (delta !== 0) {
+        let { data: activeLoans, error: loansError } = await supabase
+            .from('loans')
+            .select('id, balance, start_date')
+            .eq('worker_id', worker.id)
+            .eq('status', 'active')
+            .gt('balance', 0)
+            .order('start_date', { ascending: true })
+
+        if (loansError) {
+            console.error(`Failed to fetch loans for ${worker.name}:`, loansError)
+        } else if (delta > 0) {
+            let remaining = delta
+            for (const loan of (activeLoans || [])) {
+                if (remaining <= 0) break
+                const applied = Math.min(remaining, Number(loan.balance) || 0)
+                if (applied <= 0) continue
+                const newBalance = round2(Number(loan.balance) - applied)
+                const { error: loanError } = await supabase
+                    .from('loans')
+                    .update({ balance: newBalance })
+                    .eq('id', loan.id)
+
+                if (loanError) {
+                    console.error(`Failed to update loan ${loan.id} for ${worker.name}:`, loanError)
+                }
+                remaining = round2(remaining - applied)
+            }
+        } else {
+            // Lowered deduction: give the amount back to the oldest loan. A loan
+            // the previous commit drove to exactly 0 is filtered out by the
+            // balance check above, so fall back to all active loans.
+            if (!activeLoans || activeLoans.length === 0) {
+                const { data: allActiveLoans, error: allLoansError } = await supabase
+                    .from('loans')
+                    .select('id, balance, start_date')
+                    .eq('worker_id', worker.id)
+                    .eq('status', 'active')
+                    .order('start_date', { ascending: true })
+
+                if (allLoansError) {
+                    console.error(`Failed to fetch active loans for ${worker.name}:`, allLoansError)
+                }
+                activeLoans = allActiveLoans
+            }
+
+            if (!activeLoans || activeLoans.length === 0) {
+                console.error(`No active loan to credit the lowered deduction back to for ${worker.name}`)
+            } else {
+                const loan = activeLoans[0]
+                const newBalance = round2(Number(loan.balance) - delta)
+                const { error: loanError } = await supabase
+                    .from('loans')
+                    .update({ balance: newBalance })
+                    .eq('id', loan.id)
+
+                if (loanError) {
+                    console.error(`Failed to update loan ${loan.id} for ${worker.name}:`, loanError)
+                }
+            }
+        }
+    }
+
+    // 4. Sync the savings table (canonical amount lives in deductions.savings)
+    const savingsAmount = Number(worker.deductions?.savings ?? worker.savings ?? 0)
+    if (savingsAmount > 0) {
+        const { data: updateResult, error: updateError } = await supabase
+            .from('savings')
+            .update({ amount: savingsAmount })
+            .eq('worker_id', worker.id)
+            .eq('week_start', worker.week_start)
+            .eq('type', 'auto')
+            .select()
+
+        if (updateError) {
+            console.error(`Failed to update savings for ${worker.name}:`, updateError)
+        }
+
+        // If no rows were updated, insert a new record
+        if (!updateResult || updateResult.length === 0) {
+            const { error: insertError } = await supabase
+                .from('savings')
+                .insert({
+                    worker_id: worker.id,
+                    amount: savingsAmount,
+                    week_start: worker.week_start,
+                    type: 'auto',
+                    created_at: new Date().toISOString()
+                })
+
+            if (insertError) {
+                console.error(`Failed to insert savings for ${worker.name}:`, insertError)
+                alert(`Failed to save savings for ${worker.name}: ${insertError.message}`)
+            }
+        }
     }
 }
 
 async function commitAll() {
     isProcessing.value = true
     try {
+        await flushAutosaves()
         const now = new Date().toISOString()
-        const pendingWorkers = workers.value.filter(w => !w.confirmed_at)
+        const pendingWorkers = workers.value.filter(w => !w.confirmed_at && (Number(w.net) || 0) > 0)
 
         for (const worker of pendingWorkers) {
-            // Update the payout record directly
-            const { error: payoutError } = await supabase
-                .from('payouts')
-                .update({
-                    confirmed_at: now,
-                    amount: worker.net,
-                    status: 'confirmed'
-                })
-                .eq('employee_id', worker.id)
-                .eq('week_start', worker.week_start)
-
-            if (payoutError) {
-                console.error(`Failed to commit payout for ${worker.name}:`, payoutError)
-                throw new Error(`Failed to commit payout for ${worker.name}`)
-            }
-
-            // Update loan balance if there's a loan deduction
-            const loanDeduction = worker.deductions?.loan || 0
-            if (loanDeduction > 0) {
-                // First get the current loan balance
-                const { data: loanData, error: fetchError } = await supabase
-                    .from('loans')
-                    .select('balance')
-                    .eq('worker_id', worker.id)
-                    .eq('status', 'active')
-                    .single()
-
-                if (fetchError) {
-                    console.error(`Failed to fetch loan balance for ${worker.name}:`, fetchError)
-                } else if (loanData) {
-                    const newBalance = loanData.balance - loanDeduction
-                    const { error: loanError } = await supabase
-                        .from('loans')
-                        .update({
-                            balance: newBalance
-                        })
-                        .eq('worker_id', worker.id)
-                        .eq('status', 'active')
-
-                    if (loanError) {
-                        console.error(`Failed to update loan for ${worker.name}:`, loanError)
-                    }
-                }
-            }
-
-            // Insert/update savings if there's a savings amount
-            const savingsAmount = worker.savings || 0
-            console.log(`Processing savings for ${worker.name}:`, {
-                savingsAmount,
-                worker_id: worker.id,
-                week_start: worker.week_start
-            })
-            
-            if (savingsAmount > 0) {
-                // First try to update existing record
-                const { data: updateResult, error: updateError } = await supabase
-                    .from('savings')
-                    .update({ amount: savingsAmount })
-                    .eq('worker_id', worker.id)
-                    .eq('week_start', worker.week_start)
-                    .eq('type', 'auto')
-                    .select()
-
-                if (updateError) {
-                    console.error(`Failed to update savings for ${worker.name}:`, updateError)
-                }
-
-                // If no rows were updated, insert a new record
-                if (!updateResult || updateResult.length === 0) {
-                    const savingsData = {
-                        worker_id: worker.id,
-                        amount: savingsAmount,
-                        week_start: worker.week_start,
-                        type: 'auto',
-                        created_at: new Date().toISOString()
-                    }
-                    
-                    console.log('Inserting new savings record:', savingsData)
-                    
-                    const { data: insertResult, error: insertError } = await supabase
-                        .from('savings')
-                        .insert(savingsData)
-                        .select()
-
-                    if (insertError) {
-                        console.error(`Failed to insert savings for ${worker.name}:`, insertError)
-                        alert(`Failed to save savings for ${worker.name}: ${insertError.message}`)
-                    } else {
-                        console.log(`Successfully inserted savings for ${worker.name}:`, insertResult)
-                    }
-                } else {
-                    console.log(`Successfully updated savings for ${worker.name}:`, updateResult)
-                }
-            } else {
-                console.log(`No savings to process for ${worker.name} (amount: ${savingsAmount})`)
-            }
+            await commitSingleWorker(worker, now)
         }
 
         // Reload data after committing all
@@ -243,10 +576,6 @@ async function commitAll() {
     } finally {
         isProcessing.value = false
     }
-}
-
-function getDeliveryDiff(current, previous) {
-    return current - previous
 }
 
 // Helper functions
@@ -281,100 +610,6 @@ async function fetchTotalSavings(worker_id) {
     return data.reduce((sum, s) => sum + (s.amount || 0), 0)
 }
 
-async function fetchPaymentHistory(worker_id) {
-    console.log('\n=== Fetching Payment History ===')
-    try {
-        const { data, error } = await supabase
-            .from('payouts')
-            .select(`
-                id,
-                week_start,
-                gross_income,
-                paid_by_hours,
-                rate_snapshots,
-                deductions,
-                allowances,
-                commissions,
-                net_total,
-                confirmed_at,
-                status,
-                returns_summary
-            `)
-            .eq('employee_id', worker_id)
-            .not('confirmed_at', 'is', null)  // Only get confirmed payouts
-            .order('week_start', { ascending: false })
-            .limit(10)
-
-        if (error) throw error
-
-        console.log('Raw confirmed payouts:', data)
-
-        const processedHistory = data.map(payout => {
-            // Get rates from rate_snapshots  
-            const rates = payout.rate_snapshots || {
-                inhouse: 56.25,
-                assistant: 75.00
-            }
-
-            // Calculate hours from paid_by_hours and rates
-            let paid;
-            if (typeof payout.paid_by_hours === 'number') {
-                // Legacy format: convert number to object format
-                paid = {
-                    inhouse: payout.paid_by_hours,
-                    assistant: 0
-                };
-                console.log('Legacy paid_by_hours format:', {
-                    original: payout.paid_by_hours,
-                    converted: paid
-                })
-            } else {
-                // New JSONB format
-                paid = payout.paid_by_hours || { inhouse: 0, assistant: 0 };
-                console.log('JSONB paid_by_hours format:', paid)
-            }
-
-            const hours = {
-                inhouse: rates.inhouse ? Math.round(Number(paid.inhouse || 0) / rates.inhouse) : 0,
-                assistant: rates.assistant ? Math.round(Number(paid.assistant || 0) / rates.assistant) : 0
-            }
-
-            console.log('Calculated hours:', {
-                paid_by_hours: paid,
-                rates,
-                calculated_hours: hours
-            })
-
-            return {
-                date: payout.week_start,
-                amount: payout.net_total,
-                type: 'Regular Payroll',
-                details: {
-                    gross: payout.gross_income || 0,
-                    hours,
-                    rates,
-                    paid_by_hours: paid,
-                    deductions: (
-                        (payout.deductions?.sss || 0) +
-                        (payout.deductions?.loan || 0) +
-                        (payout.deductions?.cash_advance || 0)
-                    ),
-                    additions: (
-                        Object.values(payout.allowances || {}).reduce((sum, val) => sum + (Number(val) || 0), 0) +
-                        Object.values(payout.commissions || {}).reduce((sum, val) => sum + (Number(val) || 0), 0)
-                    )
-                }
-            }
-        })
-
-        console.log('Final processed history:', processedHistory)
-        return processedHistory
-    } catch (err) {
-        console.error('Failed to fetch payment history:', err)
-        return []
-    }
-}
-
 // Load workers and their payroll data
 async function loadData() {
     isLoading.value = true
@@ -382,33 +617,27 @@ async function loadData() {
 
     try {
         // Calculate week dates first to ensure they're available throughout the function
-        const weekStartStr = weekRange.value.start  // Sunday
-        const weekEndStr = weekRange.value.end       // Saturday
+        const weekStartStr = weekRange.value.start  // Saturday (payout week_start)
+        const weekEndStr = weekRange.value.end       // Friday
 
-        console.log('Week calculation:', {
-            weekStart: weekStartStr,  // Sunday
-            weekEnd: weekEndStr,      // Saturday (stock record date)
-            selectedDate: selectedWeek.value,
-            weekStartDay: new Date(weekStartStr).toLocaleDateString('en-US', { weekday: 'long' }),
-            weekEndDay: new Date(weekEndStr).toLocaleDateString('en-US', { weekday: 'long' })
-        })
+        // The returns query filters on a timestamp column, so the upper bound has
+        // to be exclusive on the day AFTER weekEnd to keep the final day's rows.
+        const weekEndExclusive = (() => {
+            const [ey, em, ed] = weekEndStr.split('-').map(Number)
+            const dt = new Date(Date.UTC(ey, em - 1, ed))
+            dt.setUTCDate(dt.getUTCDate() + 1)
+            return dt.toISOString().split('T')[0]
+        })()
 
         // Stock logic: Use selectedWeek directly for current stock
         // - Current stock: Use selectedWeek.value (the exact date picked by user)
         // - Previous stock: Exactly 7 days before current stock
         const currentStockDate = selectedWeek.value  // Use selected date directly for current stock
-        
-        const prevStockDate = new Date(currentStockDate)
-        prevStockDate.setDate(prevStockDate.getDate() - 7)  // Go back exactly 7 days
-        const prevWeekStr = format(prevStockDate, 'yyyy-MM-dd')
 
-        console.log('Stock dates:', {
-            current: currentStockDate,
-            previous: prevWeekStr,
-            currentDay: new Date(currentStockDate).toLocaleDateString('en-US', { weekday: 'long' }),
-            previousDay: new Date(prevWeekStr).toLocaleDateString('en-US', { weekday: 'long' }),
-            note: 'Using selectedWeek directly for current stock, weekRange for payroll period'
-        })
+        const [sy, sm, sd] = currentStockDate.split('-').map(Number)
+        const prevStockDate = new Date(Date.UTC(sy, sm - 1, sd))
+        prevStockDate.setUTCDate(prevStockDate.getUTCDate() - 7)  // Go back exactly 7 days
+        const prevWeekStr = prevStockDate.toISOString().split('T')[0]
 
         // 1. Get all active workers
         const { data: workersData, error: workersError } = await supabase
@@ -417,14 +646,6 @@ async function loadData() {
             .eq('is_active', true)
 
         if (workersError) throw workersError
-
-        console.log('Raw workers data from database:', workersData.map(w => ({
-            name: w.name,
-            regular_rate: w.regular_rate,
-            inhouse_rate: w.inhouse_rate,
-            assistant_rate: w.assistant_rate,
-            hourly_rate: w.hourly_rate
-        })))
 
         // 2. Get existing payouts for this week
         const { data: payoutsData, error: payoutsError } = await supabase
@@ -465,7 +686,7 @@ async function loadData() {
                 worker:worker_id (name)
             `)
             .gte('created_at', weekStartStr)
-            .lte('created_at', weekEndStr)
+            .lt('created_at', weekEndExclusive)
 
         if (returnsError) throw returnsError
 
@@ -509,7 +730,6 @@ async function loadData() {
         }, {})
 
         // 5. Get previous stock (at previous Saturday)
-        console.log('Fetching previous stock for date:', prevWeekStr)
         const { data: prevStock, error: prevError } = await supabase
             .from('bodega_stock')
             .select('*, products(name, category, price_per_unit), workers(name)')
@@ -517,16 +737,12 @@ async function loadData() {
 
         // Use only exact week_start match for previous stock
         const previousStock = prevStock || []
-        console.log('Found previous stock records for exact week_start:', previousStock.length)
 
         // 6. Get current stock (at selected date)
-        console.log('Fetching current stock for date:', currentStockDate)
         const { data: currentStock, error: currentStockError } = await supabase
             .from('bodega_stock')
             .select('*, products(name, category, price_per_unit), workers(name)')
             .eq('week_start', currentStockDate)
-
-        console.log('Found current stock records:', currentStock?.length || 0)
 
         if (prevError) console.error('Error fetching previous stock:', prevError)
         if (currentStockError) throw currentStockError
@@ -551,6 +767,61 @@ async function loadData() {
             .lte('delivery_date', weekEndStr)
 
         if (deliveriesError) throw deliveriesError
+
+        // 8. Deduction pre-fill sources, batched for every worker at once.
+        const workerIds = (workersData || []).map(w => w.id)
+
+        const { data: suggestLoans, error: suggestLoansError } = await supabase
+            .from('loans')
+            .select('worker_id, amount, balance, loan_category, weekly_deduction')
+            .in('worker_id', workerIds)
+            .eq('status', 'active')
+            .gt('balance', 0)
+
+        if (suggestLoansError) console.error('Error fetching loan suggestions:', suggestLoansError)
+
+        const loanSuggestionMap = {}
+        ;(suggestLoans || []).forEach(loan => {
+            let weekly
+            if (loan.loan_category === 'asset' && loan.weekly_deduction) {
+                weekly = Number(loan.weekly_deduction) || 0
+            } else {
+                weekly = Math.min(Math.round(Number(loan.amount) / 8) || 0, Number(loan.balance) || 0)
+            }
+            loanSuggestionMap[loan.worker_id] = round2((loanSuggestionMap[loan.worker_id] || 0) + weekly)
+        })
+
+        const { data: suggestSavings, error: suggestSavingsError } = await supabase
+            .from('savings')
+            .select('worker_id, amount, week_start')
+            .in('worker_id', workerIds)
+            .eq('type', 'auto')
+            .order('week_start', { ascending: false })
+
+        if (suggestSavingsError) console.error('Error fetching savings suggestions:', suggestSavingsError)
+
+        const savingsSuggestionMap = {}
+        ;(suggestSavings || []).forEach(row => {
+            if (savingsSuggestionMap[row.worker_id] === undefined) {
+                savingsSuggestionMap[row.worker_id] = Number(row.amount) || 0
+            }
+        })
+
+        const { data: priorPayouts, error: priorPayoutsError } = await supabase
+            .from('payouts')
+            .select('employee_id, week_start, deductions')
+            .in('employee_id', workerIds)
+            .lt('week_start', weekStartStr)
+            .order('week_start', { ascending: false })
+
+        if (priorPayoutsError) console.error('Error fetching prior payouts:', priorPayoutsError)
+
+        const sssSuggestionMap = {}
+        ;(priorPayouts || []).forEach(row => {
+            if (sssSuggestionMap[row.employee_id] === undefined && row.deductions?.sss != null) {
+                sssSuggestionMap[row.employee_id] = Number(row.deductions.sss) || 0
+            }
+        })
 
         // Helper function to get previous stock quantity
         function getPreviousStockQuantity(workerId, productId) {
@@ -601,48 +872,27 @@ async function loadData() {
 
             if (existingPayout) {
                 // Always use current worker rates, not old snapshots
-                console.log(`Rate calculation for ${worker.name}:`, {
-                    worker_regular_rate: worker.regular_rate,
-                    existing_snapshot_inhouse: existingPayout.rate_snapshots?.inhouse,
-                    final_regular_rate: worker.regular_rate || existingPayout.rate_snapshots?.inhouse || 56.25
-                })
                 regularRate = worker.inhouse_rate || worker.hourly_rate || worker.regular_rate || existingPayout.rate_snapshots?.inhouse || 56.25
                 assistantRate = worker.assistant_rate || existingPayout.rate_snapshots?.assistant || 75.00
 
                 // Handle paid_by_hours (could be a number or an object)
                 if (existingPayout.paid_by_hours) {
-                    console.log('Processing paid_by_hours for worker:', {
-                        worker: worker.name,
-                        paid_by_hours: existingPayout.paid_by_hours,
-                        type: typeof existingPayout.paid_by_hours
-                    })
-
                     if (typeof existingPayout.paid_by_hours === 'number') {
                         // Legacy format: all hours are inhouse hours
                         paidByHours = {
                             inhouse: Number(existingPayout.paid_by_hours),
                             assistant: 0
                         }
-                        regularHours = Math.round(paidByHours.inhouse / regularRate)
+                        regularHours = round2(paidByHours.inhouse / regularRate)
                         assistantHours = 0
-
-                        console.log('Processed legacy format:', {
-                            paid_by_hours: paidByHours,
-                            hours: { regularHours, assistantHours }
-                        })
                     } else {
                         // New JSONB format
                         paidByHours = {
                             inhouse: Number(existingPayout.paid_by_hours.inhouse || 0),
                             assistant: Number(existingPayout.paid_by_hours.assistant || 0)
                         }
-                        regularHours = Math.round(paidByHours.inhouse / regularRate)
-                        assistantHours = Math.round(paidByHours.assistant / assistantRate)
-
-                        console.log('Processed JSONB format:', {
-                            paid_by_hours: paidByHours,
-                            hours: { regularHours, assistantHours }
-                        })
+                        regularHours = round2(paidByHours.inhouse / regularRate)
+                        assistantHours = round2(paidByHours.assistant / assistantRate)
                     }
                 }
             }
@@ -688,8 +938,40 @@ async function loadData() {
                 currCategoryMap[category][name].value += (item.quantity || 0) * (item.price_snapshot || item.products?.price_per_unit || 0)
             })
 
-            // Calculate stock differences and gross from stock
-            let grossFromStock = 0
+            // Group this week's deliveries by category (same shape as the stock maps)
+            const deliveriesMap = deliveries.filter(d => d.worker_id === worker.id).reduce((acc, d) => {
+                const category = d.products?.category || 'Uncategorized'
+                if (!acc[category]) acc[category] = {}
+                const name = d.products?.name || `Product ${d.product_id}`
+                if (!acc[category][name]) {
+                    acc[category][name] = {
+                        quantity: 0,
+                        value: 0,
+                        price_snapshot: d.price_snapshot
+                    }
+                }
+                acc[category][name].quantity += (d.quantity || 0)
+                acc[category][name].value += (d.quantity || 0) * (d.price_snapshot || d.products?.price_per_unit || 0)
+                return acc
+            }, {})
+
+            // Sum the snapshot-priced values of each grouping
+            const sumMapValue = (map) => Object.values(map).reduce(
+                (sum, productsInCategory) => sum + Object.values(productsInCategory).reduce(
+                    (s, item) => s + (Number(item.value) || 0), 0
+                ), 0
+            )
+
+            const prevValue = sumMapValue(prevCategoryMap)
+            const currValue = sumMapValue(currCategoryMap)
+            const deliveriesValue = sumMapValue(deliveriesMap)
+            const laborEarnings = returnsSummary.totals.labor_earnings || 0
+
+            // Same formula as the editor's grossPayCalculation:
+            // current stock + deliveries - previous stock + repair labor
+            const computedGross = currValue + deliveriesValue - prevValue + laborEarnings
+
+            // Per-product stock differences (display only)
             const stockDifferences = {}
 
             // Process all product categories
@@ -718,13 +1000,6 @@ async function loadData() {
                             trend: diff > 0 ? 'increase' : 'decrease'
                         }
                     }
-
-                    // Add to gross if there's a positive difference
-                    if (diff > 0) {
-                        const productObj = products.find(p => p.name === product)
-                        const price = productObj ? productObj.price_per_unit : 0
-                        grossFromStock += diff * price
-                    }
                 })
             })
 
@@ -745,12 +1020,35 @@ async function loadData() {
             const loanBalance = loanInfo?.balance || 0
 
             // Calculate totals
-            const totalDeductions = Object.values(existingPayout?.deductions || {}).reduce((a, b) => a + (b || 0), 0)
+            // `loan_applied` is bookkeeping (how much was already taken off the loan
+            // balance), not a deduction - keep it out of the totals.
+            const totalDeductions = Object.entries(existingPayout?.deductions || {})
+                .filter(([key]) => key !== 'loan_applied')
+                .reduce((sum, [, val]) => sum + (val || 0), 0)
             const totalAllowances = Object.values(existingPayout?.allowances || {}).reduce((a, b) => a + (b || 0), 0)
             // Don't include labor in commissions total - it's already in gross
             const totalCommissions = Object.entries(existingPayout?.commissions || {})
                 .filter(([key]) => key !== 'labor')
                 .reduce((sum, [, val]) => sum + (val || 0), 0)
+
+            // The savings table amount is only additive when no payout row exists;
+            // once saved, deductions.savings is the canonical value (and is already
+            // inside totalDeductions).
+            const savingsForNet = existingPayout ? 0 : savings
+
+            // Flatten the delivery map into the line list the sheet renders.
+            const deliveryLines = []
+            let deliveredPcs = 0
+            Object.values(deliveriesMap).forEach(productsInCategory => {
+                Object.entries(productsInCategory).forEach(([name, item]) => {
+                    deliveryLines.push({
+                        name,
+                        pcs: Number(item.quantity) || 0,
+                        amount: round2(item.value)
+                    })
+                    deliveredPcs += Number(item.quantity) || 0
+                })
+            })
 
             const workerData = {
                 id: worker.id,
@@ -758,7 +1056,7 @@ async function loadData() {
                 avatar: worker.name.substring(0, 2).toUpperCase(),
                 week_start: weekStartStr,
                 confirmed_at: existingPayout?.confirmed_at || null,
-                gross: existingPayout?.gross_income || grossFromStock,
+                gross: existingPayout?.gross_income ?? round2(computedGross + hoursPay),
                 regular_hours: regularHours,
                 assistant_hours: assistantHours,
                 regular_rate: regularRate,
@@ -768,8 +1066,8 @@ async function loadData() {
                     inhouse: regularRate,
                     assistant: assistantRate
                 },
-                total_hours: regularHours + assistantHours,
-                hours_pay: hoursPay,
+                total_hours: round2(regularHours + assistantHours),
+                hours_pay: round2(hoursPay),
                 deductions: existingPayout?.deductions || {},
                 allowances: existingPayout?.allowances || {},
                 commissions: {
@@ -779,60 +1077,41 @@ async function loadData() {
                 savings,
                 total_savings: totalSavings,
                 loan_balance: loanBalance,
-                total_deductions: totalDeductions + savings,
-                total_additions: totalAllowances + totalCommissions,  // Labor is already in gross
-                net: existingPayout?.net_total || (
-                    grossFromStock +
+                total_deductions: existingPayout ? round2(totalDeductions) : round2(totalDeductions + savings),
+                total_additions: round2(totalAllowances + totalCommissions),  // Labor is already in gross
+                net: existingPayout?.net_total ?? round2(
+                    computedGross +
                     hoursPay +
                     totalAllowances +
-                    totalCommissions +
-                    (returnsSummary.totals.labor_earnings || 0) -
+                    totalCommissions -
                     totalDeductions -
-                    savings
+                    savingsForNet
                 ),
                 status: existingPayout ? 'exists' : 'pending',
                 payout_id: existingPayout?.id,
                 previous_stock: prevCategoryMap,
                 current_stock: currCategoryMap,
                 stock_differences: stockDifferences,
-                deliveries: deliveries.filter(d => d.worker_id === worker.id).reduce((acc, d) => {
-                    const category = d.products?.category || 'Uncategorized'
-                    if (!acc[category]) acc[category] = {}
-                    const name = d.products?.name || `Product ${d.product_id}`
-                    if (!acc[category][name]) {
-                        acc[category][name] = {
-                            quantity: 0,
-                            value: 0,
-                            price_snapshot: d.price_snapshot
-                        }
-                    }
-                    acc[category][name].quantity += (d.quantity || 0)
-                    acc[category][name].value += (d.quantity || 0) * (d.price_snapshot || d.products?.price_per_unit || 0)
-                    return acc
-                }, {}),
-                returns_summary: returnsSummary
-            }
+                deliveries: deliveriesMap,
+                returns_summary: returnsSummary,
 
-            console.log('Prepared worker data:', {
-                worker: worker.name,
-                hours: {
-                    regular: workerData.regular_hours,
-                    assistant: workerData.assistant_hours
-                },
-                paid_by_hours: workerData.paid_by_hours,
-                rates: {
-                    regular: workerData.regular_rate,
-                    assistant: workerData.assistant_rate
-                },
-                deductions: workerData.deductions,
-                existingPayout: !!existingPayout,
-                savings_in_deductions: existingPayout?.deductions?.savings
-            })
+                // --- fields the one-sheet / queue surfaces need ---------------
+                role: worker.role || worker.position || '',
+                pcs: deliveredPcs,
+                pieces: round2(computedGross),
+                delivery_lines: deliveryLines,
+                suggested: {
+                    savings: savingsSuggestionMap[worker.id] || 0,
+                    sss: sssSuggestionMap[worker.id] || 0,
+                    loan: loanSuggestionMap[worker.id] || 0
+                }
+            }
 
             return workerData
         }))
 
-        console.log('Loaded workers:', workers.value)
+        // Pre-fill suggested deductions and settle on the single net formula.
+        hydrateRows()
     } catch (err) {
         console.error('Error loading data:', err)
         error.value = err.message
@@ -843,6 +1122,8 @@ async function loadData() {
 
 // Watch for week changes
 watch(selectedWeek, () => {
+    expandedId.value = null
+    queueIndex.value = 0
     loadData()
 })
 
@@ -852,88 +1133,10 @@ await loadData()
 // Update individual commit function
 async function commitWorker(worker) {
     try {
+        await flushAutosaves()
         const now = new Date().toISOString()
 
-        // Update the payout record directly
-        const { error: payoutError } = await supabase
-            .from('payouts')
-            .update({
-                confirmed_at: now,
-                amount: worker.net,
-                status: 'confirmed'
-            })
-            .eq('employee_id', worker.id)
-            .eq('week_start', worker.week_start)
-
-        if (payoutError) throw payoutError
-
-        // Update loan balance if there's a loan deduction
-        const loanDeduction = worker.deductions?.loan || 0
-        if (loanDeduction > 0) {
-            // First get the current loan balance
-            const { data: loanData, error: fetchError } = await supabase
-                .from('loans')
-                .select('balance')
-                .eq('worker_id', worker.id)
-                .eq('status', 'active')
-                .single()
-
-            if (fetchError) {
-                console.error(`Failed to fetch loan balance for ${worker.name}:`, fetchError)
-            } else if (loanData) {
-                const newBalance = loanData.balance - loanDeduction
-                const { error: loanError } = await supabase
-                    .from('loans')
-                    .update({
-                        balance: newBalance
-                    })
-                    .eq('worker_id', worker.id)
-                    .eq('status', 'active')
-
-                if (loanError) {
-                    console.error(`Failed to update loan for ${worker.name}:`, loanError)
-                }
-            }
-        }
-
-        // Handle savings - insert/update savings table (from deductions field)
-        const savingsAmount = worker.deductions?.savings || 0
-        if (savingsAmount > 0) {
-            // Check if savings record already exists
-            const { data: existingSavings } = await supabase
-                .from('savings')
-                .select('id')
-                .eq('worker_id', worker.id)
-                .eq('week_start', worker.week_start)
-                .eq('type', 'auto')
-                .single()
-
-            if (existingSavings) {
-                // Update existing savings record
-                const { error: savingsUpdateError } = await supabase
-                    .from('savings')
-                    .update({ amount: savingsAmount })
-                    .eq('id', existingSavings.id)
-
-                if (savingsUpdateError) {
-                    console.error(`Failed to update savings for ${worker.name}:`, savingsUpdateError)
-                }
-            } else {
-                // Insert new savings record
-                const { error: savingsInsertError } = await supabase
-                    .from('savings')
-                    .insert({
-                        worker_id: worker.id,
-                        amount: savingsAmount,
-                        week_start: worker.week_start,
-                        type: 'auto'
-                    })
-
-                if (savingsInsertError) {
-                    console.error(`Failed to insert savings for ${worker.name}:`, savingsInsertError)
-                }
-            }
-        }
+        await commitSingleWorker(worker, now)
 
         // Reload data after committing
         await loadData()
@@ -942,487 +1145,574 @@ async function commitWorker(worker) {
         alert(`Failed to commit payout for ${worker.name}. Please try again.`)
     }
 }
+
+// Reopen a committed payout for last-minute changes. Safe by design: the
+// deductions.loan_applied ledger survives, so re-committing applies only the
+// DIFFERENCE of any loan change to the balance (and savings re-sync by week).
+async function reopenWorker(worker) {
+    if (!worker.confirmed_at) return
+    try {
+        const { data, error } = await supabase
+            .from('payouts')
+            .update({ status: 'pending', confirmed_at: null })
+            .eq('employee_id', worker.id)
+            .eq('week_start', worker.week_start)
+            .select()
+
+        if (error) throw error
+        if (!data || data.length === 0) throw new Error('No payout row was reopened.')
+
+        await loadData()
+    } catch (error) {
+        console.error(`Failed to reopen payout for ${worker.name}:`, error)
+        alert(`Failed to reopen payout for ${worker.name}. Please try again.`)
+    }
+}
 </script>
 
 <template>
-    <div>
-        <PayrollEditor v-if="showPayrollEditor" :worker="selectedWorker" @close="showPayrollEditor = false"
-            @save="handlePayrollSave" />
+    <div class="text-white">
+        <!-- Error State -->
+        <div v-if="error" class="rounded-2xl border border-[#f87171]/30 bg-[#f87171]/[0.09] p-6 text-center">
+            <h3 class="mb-2 text-lg font-bold text-[#fca5a5]">Error loading payroll</h3>
+            <p class="mb-4 text-sm text-[#fca5a5]/80">{{ error }}</p>
+            <button @click="loadData"
+                class="rounded-xl border border-[#f87171]/40 bg-[#f87171]/[0.14] px-4 py-2 text-sm font-bold text-[#fca5a5]">
+                Try again
+            </button>
+        </div>
 
-        <div class="min-h-screen bg-gray-900 p-6 space-y-8">
-            <!-- Header Section -->
-            <header class="bg-gray-800 rounded-xl p-6 shadow-lg">
-                <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-                    <!-- Title and Description -->
-                    <div class="flex items-center gap-4">
-                        <div class="w-12 h-12 bg-blue-500/10 rounded-xl flex items-center justify-center">
-                            <svg class="w-6 h-6 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                    d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
-                            </svg>
+        <template v-else>
+            <!-- ============================ 2a - one-sheet cutoff (desktop) -->
+            <div class="hidden md:block">
+                <div
+                    class="flex flex-col overflow-hidden rounded-[20px] border border-white/[0.12] bg-[#0b0f11] shadow-[0_30px_80px_rgba(0,0,0,.6)]">
+
+                    <!-- Header -->
+                    <div
+                        class="flex items-center justify-between gap-5 border-b border-white/[0.07] bg-[#0d1214] px-[22px] py-[18px]">
+                        <div class="flex flex-col gap-[3px]">
+                            <div class="text-[18px] font-black -tracking-[0.01em]">Weekly payout — {{ weekLabel }}</div>
+                            <div class="text-[12px] text-white/40">
+                                {{ committedCount }} of {{ workers.length }} committed · pieces come from Bodega Stock,
+                                hours are entered here
+                            </div>
                         </div>
-                        <div>
-                            <h1 class="text-2xl font-bold text-white">Generate Weekly Payouts</h1>
-                            <p class="text-gray-400">Week of {{ weekRange.start }} to {{ weekRange.end }}</p>
+                        <div class="flex items-center gap-3">
+                            <input type="date" v-model="selectedWeek"
+                                class="rounded-xl border border-white/[0.12] bg-white/[0.04] px-3 py-[11px] text-[13px] font-bold text-white outline-none focus:border-[#4ade80]" />
+                            <button @click="commitAll" :disabled="!readyToCommit || isProcessing"
+                                class="min-h-[46px] whitespace-nowrap rounded-xl bg-[#16a34a] px-5 py-[13px] text-[14px] font-black text-white disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-white/40">
+                                {{ isProcessing ? 'Committing…' : 'Commit ' + readyCount + ' payouts' }}
+                            </button>
                         </div>
                     </div>
 
-                    <!-- Actions -->
-                    <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-4">
-                        <!-- Search Input -->
-                        <div class="relative flex-1 max-w-xs">
-                            <svg class="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                            </svg>
-                            <input type="text" v-model="searchQuery" placeholder="Search workers..."
-                                class="w-full bg-gray-700 text-white pl-10 pr-10 py-2 rounded-lg border border-gray-600 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500" />
+                    <!-- Filters + search -->
+                    <div class="flex items-center gap-[10px] border-b border-white/[0.07] px-[22px] py-[14px]">
+                        <button @click="activeFilter = 'all'" :class="[
+                            'rounded-full border px-[14px] py-2 text-[12.5px] font-bold',
+                            activeFilter === 'all' ? 'border-[#4ade80] bg-[#4ade80]/[0.14] text-white' : 'border-white/10 bg-white/[0.04] text-white/55'
+                        ]">All {{ workers.length }}</button>
+                        <button @click="activeFilter = 'hours'" :class="[
+                            'rounded-full border px-[14px] py-2 text-[12.5px] font-bold',
+                            activeFilter === 'hours' ? 'border-[#4ade80] bg-[#4ade80]/[0.14] text-white' : 'border-white/10 bg-white/[0.04] text-white/55'
+                        ]">Needs hours {{ needsHoursCount }}</button>
+                        <button @click="activeFilter = 'flag'" :class="[
+                            'rounded-full border px-[14px] py-2 text-[12.5px] font-bold',
+                            activeFilter === 'flag' ? 'border-[#4ade80] bg-[#4ade80]/[0.14] text-white' : 'border-white/10 bg-white/[0.04] text-white/55'
+                        ]">Flagged {{ flaggedCount }}</button>
+
+                        <div class="relative ml-auto w-[240px]">
+                            <input type="text" v-model="searchQuery" placeholder="Search workers…"
+                                class="w-full rounded-full border border-white/10 bg-white/[0.04] px-4 py-2 text-[12.5px] font-bold text-white outline-none focus:border-[#4ade80]" />
                             <button v-if="searchQuery" @click="searchQuery = ''"
-                                class="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-white transition-colors">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-                                </svg>
+                                class="absolute right-3 top-1/2 -translate-y-1/2 text-white/40 hover:text-white">✕</button>
+                        </div>
+                    </div>
+
+                    <!-- KPI cards -->
+                    <div class="flex gap-[10px] border-b border-white/[0.07] px-[22px] py-4">
+                        <div
+                            class="flex flex-1 flex-col gap-[3px] rounded-[14px] border border-white/[0.07] bg-white/[0.04] px-[14px] py-3">
+                            <div class="text-[10.5px] font-bold uppercase tracking-[0.1em] text-white/35">Piece pay</div>
+                            <div class="text-[21px] font-black -tracking-[0.02em] text-[#93c5fd]">{{ peso2(kpiPieces) }}
+                            </div>
+                        </div>
+                        <div
+                            class="flex flex-1 flex-col gap-[3px] rounded-[14px] border border-white/[0.07] bg-white/[0.04] px-[14px] py-3">
+                            <div class="text-[10.5px] font-bold uppercase tracking-[0.1em] text-white/35">Hours pay</div>
+                            <div class="text-[21px] font-black -tracking-[0.02em] text-[#93c5fd]">{{ peso2(kpiHoursPay)
+                                }}</div>
+                            <div class="text-[11px] text-white/35">{{ num(kpiHoursLogged) }} hrs logged</div>
+                        </div>
+                        <div
+                            class="flex flex-1 flex-col gap-[3px] rounded-[14px] border border-white/[0.07] bg-white/[0.04] px-[14px] py-3">
+                            <div class="text-[10.5px] font-bold uppercase tracking-[0.1em] text-white/35">Gross payroll
+                            </div>
+                            <div class="text-[21px] font-black -tracking-[0.02em] text-white/85">{{ peso2(kpiGross) }}
+                            </div>
+                        </div>
+                        <div
+                            class="flex flex-1 flex-col gap-[3px] rounded-[14px] border border-white/[0.07] bg-white/[0.04] px-[14px] py-3">
+                            <div class="text-[10.5px] font-bold uppercase tracking-[0.1em] text-white/35">Deductions
+                            </div>
+                            <div class="text-[21px] font-black -tracking-[0.02em] text-[#fca5a5]">-{{
+                                peso2(kpiDeductions) }}</div>
+                        </div>
+                        <div
+                            class="flex flex-[1.2] flex-col gap-[3px] rounded-[14px] border border-[#4ade80]/[0.22] bg-[#4ade80]/[0.08] px-[14px] py-3">
+                            <div class="text-[10.5px] font-bold uppercase tracking-[0.1em] text-[#86efac]/60">Net payroll
+                            </div>
+                            <div class="text-[21px] font-black -tracking-[0.02em] text-white">{{ peso2(kpiNet) }}</div>
+                            <div v-if="flaggedCount > 0" class="text-[11px] text-[#fca5a5]">
+                                {{ flaggedCount }} negative row{{ flaggedCount !== 1 ? 's' : '' }} excluded
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Sheet -->
+                    <div class="overflow-x-auto">
+                        <div class="min-w-[1094px]">
+                            <!-- Column heads -->
+                            <div
+                                class="grid h-[42px] grid-cols-[150px_108px_88px_88px_96px_96px_92px_104px_112px_116px] items-center border-b border-white/10 bg-white/[0.02] px-[22px]">
+                                <div class="text-[10.5px] font-bold uppercase tracking-[0.08em] text-white/40">Worker
+                                </div>
+                                <div class="text-[10.5px] font-bold uppercase tracking-[0.08em] text-white/40">
+                                    Deliveries</div>
+                                <div
+                                    class="text-center text-[10.5px] font-bold uppercase leading-tight tracking-[0.08em] text-white/40">
+                                    In-house<br>hrs</div>
+                                <div
+                                    class="text-center text-[10.5px] font-bold uppercase leading-tight tracking-[0.08em] text-white/40">
+                                    Asst<br>hrs</div>
+                                <div
+                                    class="text-right text-[10.5px] font-bold uppercase tracking-[0.08em] text-white/40">
+                                    Hours pay</div>
+                                <div
+                                    class="text-right text-[10.5px] font-bold uppercase tracking-[0.08em] text-white/40">
+                                    Gross</div>
+                                <div
+                                    class="text-center text-[10.5px] font-bold uppercase tracking-[0.08em] text-white/40">
+                                    Additions</div>
+                                <div
+                                    class="text-right text-[10.5px] font-bold uppercase tracking-[0.08em] text-white/40">
+                                    Deductions</div>
+                                <div
+                                    class="text-right text-[10.5px] font-bold uppercase tracking-[0.08em] text-white/40">
+                                    Net pay</div>
+                                <div></div>
+                            </div>
+
+                            <!-- Rows -->
+                            <div v-for="w in visibleRows" :key="w.id" class="border-b border-white/[0.06]" :class="[
+                                w.net < 0 ? 'bg-[#f87171]/[0.05]' : (hasNothingEntered(w) ? 'bg-[#fbbf24]/[0.03]' : '')
+                            ]">
+                                <div
+                                    class="grid h-[60px] grid-cols-[150px_108px_88px_88px_96px_96px_92px_104px_112px_116px] items-center px-[22px]">
+                                    <!-- Worker -->
+                                    <button @click="toggleRow(w)" class="flex items-center gap-2 text-left">
+                                        <div
+                                            class="h-[18px] w-[18px] flex-none rounded-md bg-white/[0.07] text-center text-[13px] font-black leading-[18px] text-white/55">
+                                            {{ expandedId === w.id ? '−' : '+' }}
+                                        </div>
+                                        <div class="flex flex-col gap-[2px]">
+                                            <div class="text-[14px] font-bold text-white">{{ w.name }}</div>
+                                            <div class="text-[10.5px] text-white/35">{{ w.role }}</div>
+                                        </div>
+                                    </button>
+
+                                    <!-- Deliveries -->
+                                    <div class="flex flex-col gap-[2px]">
+                                        <div class="text-[13px] font-bold"
+                                            :class="w.pcs ? 'text-[#60a5fa]' : 'text-white/25'">
+                                            {{ w.pcs ? num(w.pcs) + ' pcs' : 'no deliveries' }}
+                                        </div>
+                                        <div class="text-[11.5px] font-bold" :class="[
+                                            w.pieces < 0 ? 'text-[#f87171]' : (w.pieces ? 'text-white/75' : 'text-white/25')
+                                        ]">{{ w.pieces ? peso2(w.pieces) : '–' }}</div>
+                                    </div>
+
+                                    <!-- In-house hours -->
+                                    <div class="px-[6px]">
+                                        <input type="text" inputmode="decimal" placeholder="0" :disabled="!!w.confirmed_at"
+                                            :value="draftValue(w.id, 'inhouse', w.regular_hours)"
+                                            @input="editField(w, 'inhouse', $event.target.value)"
+                                            @blur="clearDraft(w.id, 'inhouse')" :class="[
+                                                'h-[38px] w-full rounded-[9px] border text-center text-[14.5px] font-bold outline-none focus:border-[#60a5fa] focus:bg-[#60a5fa]/[0.14] disabled:cursor-not-allowed',
+                                                w.regular_hours ? 'border-[#60a5fa]/30 bg-[#60a5fa]/[0.09] text-white' : 'border-white/[0.07] bg-white/[0.03] text-white/30'
+                                            ]" />
+                                    </div>
+
+                                    <!-- Assistant hours -->
+                                    <div class="px-[6px]">
+                                        <input type="text" inputmode="decimal" placeholder="0" :disabled="!!w.confirmed_at"
+                                            :value="draftValue(w.id, 'assistant', w.assistant_hours)"
+                                            @input="editField(w, 'assistant', $event.target.value)"
+                                            @blur="clearDraft(w.id, 'assistant')" :class="[
+                                                'h-[38px] w-full rounded-[9px] border text-center text-[14.5px] font-bold outline-none focus:border-[#60a5fa] focus:bg-[#60a5fa]/[0.14] disabled:cursor-not-allowed',
+                                                w.assistant_hours ? 'border-[#60a5fa]/30 bg-[#60a5fa]/[0.09] text-white' : 'border-white/[0.07] bg-white/[0.03] text-white/30'
+                                            ]" />
+                                    </div>
+
+                                    <!-- Hours pay -->
+                                    <div class="pr-2 text-right text-[13.5px] font-bold"
+                                        :class="w.hours_pay ? 'text-[#93c5fd]' : 'text-white/25'">
+                                        {{ w.hours_pay ? peso2(w.hours_pay) : '–' }}
+                                    </div>
+
+                                    <!-- Gross (pieces + hours) -->
+                                    <div class="pr-2 text-right text-[13.5px] font-bold"
+                                        :class="w.gross ? 'text-white/85' : 'text-white/25'">
+                                        {{ w.gross ? peso2(w.gross) : '–' }}
+                                    </div>
+
+                                    <!-- Additions -->
+                                    <div class="px-[6px]">
+                                        <input type="text" inputmode="decimal" placeholder="0" :disabled="!!w.confirmed_at"
+                                            :value="draftValue(w.id, 'additions', w.allowances?.general)"
+                                            @input="editField(w, 'additions', $event.target.value)"
+                                            @blur="clearDraft(w.id, 'additions')"
+                                            class="h-[38px] w-full rounded-[9px] border border-white/[0.07] bg-white/[0.03] text-center text-[13.5px] font-bold text-white outline-none focus:border-[#4ade80] focus:bg-[#4ade80]/10 disabled:cursor-not-allowed" />
+                                    </div>
+
+                                    <!-- Deductions total -->
+                                    <button @click="toggleRow(w)" class="pr-2 text-right text-[13.5px] font-bold"
+                                        :class="w.total_deductions ? 'text-[#fca5a5]' : 'text-white/25'">
+                                        {{ w.total_deductions ? '-' + peso2(w.total_deductions) : '–' }}
+                                    </button>
+
+                                    <!-- Net pay -->
+                                    <div class="pr-2 text-right text-[16px] font-black" :class="[
+                                        w.net < 0 ? 'text-[#f87171]' : (w.net === 0 ? 'text-white/30' : 'text-[#4ade80]')
+                                    ]">{{ peso2(w.net) }}</div>
+
+                                    <!-- Commit -->
+                                    <div class="flex flex-col items-end gap-[3px]">
+                                        <button @click="commitWorker(w)" :disabled="!!w.confirmed_at" :class="[
+                                            'whitespace-nowrap rounded-[9px] border px-3 py-[9px] text-[12px] font-black',
+                                            w.confirmed_at ? 'cursor-default border-[#4ade80]/30 bg-[#4ade80]/[0.12] text-[#86efac]' : 'border-[#16a34a] bg-[#16a34a] text-white'
+                                        ]">{{ w.confirmed_at ? '✓ Committed' : 'Commit' }}</button>
+                                        <button v-if="w.confirmed_at" @click="reopenWorker(w)"
+                                            class="text-[10.5px] font-bold text-white/35 hover:text-[#fbbf24]">
+                                            Reopen
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <!-- Flag line -->
+                                <div v-if="w.net < 0 || hasNothingEntered(w)"
+                                    class="pb-[10px] pl-12 pr-[22px] text-[11.5px] font-bold"
+                                    :class="w.net < 0 ? 'text-[#fca5a5]' : 'text-[#fcd34d]'">{{ flagText(w) }}</div>
+
+                                <!-- Autosave note -->
+                                <div v-if="autosaveState[w.id] === 'error'"
+                                    class="pb-[10px] pl-12 pr-[22px] text-[11.5px] font-bold text-[#fca5a5]">
+                                    Autosave failed — this row is not saved yet.
+                                </div>
+
+                                <!-- Expanded panels -->
+                                <div v-if="expandedId === w.id"
+                                    class="flex items-stretch gap-[14px] pb-5 pl-12 pr-[22px] pt-1">
+                                    <div
+                                        class="flex flex-[1.35] flex-col gap-[10px] rounded-[14px] border border-white/[0.07] bg-white/[0.03] p-[14px]">
+                                        <div class="text-[10.5px] font-bold uppercase tracking-[0.1em] text-white/35">
+                                            Deductions this week</div>
+                                        <div class="grid grid-cols-4 gap-[10px]">
+                                            <div v-for="f in dedFields(w)" :key="f.key" class="flex flex-col gap-[5px]">
+                                                <div class="text-[11.5px] font-bold text-white/60">{{ f.label }}</div>
+                                                <input type="text" inputmode="decimal" placeholder="0"
+                                                    :disabled="!!w.confirmed_at"
+                                                    :value="draftValue(w.id, 'ded-' + f.key, w.deductions?.[f.key])"
+                                                    @input="editField(w, 'ded-' + f.key, $event.target.value)"
+                                                    @blur="clearDraft(w.id, 'ded-' + f.key)"
+                                                    class="h-9 w-full rounded-[9px] border border-[#f87171]/[0.18] bg-[#f87171]/[0.06] px-[10px] text-[13.5px] font-bold text-white outline-none focus:border-[#f87171] focus:bg-[#f87171]/[0.12] disabled:cursor-not-allowed" />
+                                                <div class="text-[10px] text-white/30">{{ f.hint }}</div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div
+                                        class="flex flex-1 flex-col gap-2 rounded-[14px] border border-white/[0.07] bg-white/[0.03] p-[14px]">
+                                        <div class="text-[10.5px] font-bold uppercase tracking-[0.1em] text-white/35">
+                                            Delivered this week</div>
+                                        <div v-for="line in w.delivery_lines" :key="line.name"
+                                            class="flex items-center justify-between gap-[10px]">
+                                            <div class="text-[12.5px] text-white/70">
+                                                {{ line.name }} <span class="text-white/35">· {{ num(line.pcs) }}
+                                                    pcs</span>
+                                            </div>
+                                            <div class="text-[12.5px] font-bold text-[#93c5fd]">{{ peso2(line.amount) }}
+                                            </div>
+                                        </div>
+                                        <div v-if="!w.delivery_lines.length" class="text-[12.5px] italic text-white/30">
+                                            No deliveries logged — paid by hours only.
+                                        </div>
+
+                                        <!-- Piece-pay reconciliation: deliveries + current stock − previous stock -->
+                                        <div class="mt-1 flex flex-col gap-[6px] border-t border-white/[0.07] pt-2">
+                                            <div class="flex items-center justify-between gap-[10px]">
+                                                <div class="text-[12.5px] text-white/70">
+                                                    Bodega stock this week
+                                                    <span class="text-white/35">· {{ num(stockTotals(w.current_stock).pcs) }} pcs</span>
+                                                </div>
+                                                <div class="text-[12.5px] font-bold text-[#93c5fd]">
+                                                    +{{ peso2(stockTotals(w.current_stock).value) }}
+                                                </div>
+                                            </div>
+                                            <div class="flex items-center justify-between gap-[10px]">
+                                                <div class="text-[12.5px] text-white/70">
+                                                    Previous stock <span class="text-white/35">(already paid) · {{ num(stockTotals(w.previous_stock).pcs) }} pcs</span>
+                                                </div>
+                                                <div class="text-[12.5px] font-bold text-[#f87171]">
+                                                    −{{ peso2(stockTotals(w.previous_stock).value) }}
+                                                </div>
+                                            </div>
+                                            <div v-if="(w.returns_summary?.totals?.labor_earnings || 0) > 0"
+                                                class="flex items-center justify-between gap-[10px]">
+                                                <div class="text-[12.5px] text-white/70">Repair labor</div>
+                                                <div class="text-[12.5px] font-bold text-[#c084fc]">
+                                                    +{{ peso2(w.returns_summary.totals.labor_earnings) }}
+                                                </div>
+                                            </div>
+                                            <div class="flex items-center justify-between gap-[10px] border-t border-white/[0.07] pt-[6px]">
+                                                <div class="text-[12.5px] font-bold text-white/80">Piece pay</div>
+                                                <div class="text-[13.5px] font-black"
+                                                    :class="w.pieces < 0 ? 'text-[#f87171]' : 'text-[#4ade80]'">
+                                                    {{ peso2(w.pieces) }}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div v-if="!visibleRows.length"
+                                class="px-[22px] py-10 text-center text-[13px] text-white/35">
+                                No workers match this filter.
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Footer -->
+                    <div class="flex items-center justify-between gap-5 bg-[#0d1214] px-[22px] py-4">
+                        <div class="text-[12.5px] text-white/45">
+                            Committing snapshots piece rates and hourly rates, so a later rate change never moves this
+                            payroll.
+                        </div>
+                        <div class="flex items-baseline gap-[10px]">
+                            <div class="text-[11px] font-bold uppercase tracking-[0.1em] text-white/35">Net payroll</div>
+                            <div class="text-[22px] font-black -tracking-[0.02em] text-[#4ade80]">{{ peso2(kpiNet) }}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ============================= 2b - review queue (mobile) -->
+                <div class="md:hidden">
+                    <div v-if="!queueWorker" class="rounded-2xl border border-white/[0.12] bg-[#0b0f11] p-8 text-center">
+                        <div class="text-[15px] font-bold text-white/60">No workers for this week.</div>
+                    </div>
+
+                    <div v-else
+                        class="relative flex h-[812px] max-h-[85vh] flex-col overflow-hidden rounded-[34px] border border-white/[0.12] bg-[#0b0f11]">
+
+                        <!-- Queue header -->
+                        <div
+                            class="flex flex-col gap-3 border-b border-white/[0.07] bg-[#0d1214] px-[18px] pb-[14px] pt-[18px]">
+                            <div class="flex items-center justify-between gap-[10px]">
+                                <div class="flex flex-col gap-[2px]">
+                                    <div class="text-[16px] font-black -tracking-[0.01em]">Payroll review</div>
+                                    <div class="text-[11.5px] text-white/40">
+                                        Week of {{ weekRange.start }} · {{ queuePos }} of {{ searchedWorkers.length }}
+                                    </div>
+                                </div>
+                                <button @click="queueBack"
+                                    class="rounded-[11px] border border-white/[0.12] px-[13px] py-[9px] text-[12.5px] font-bold text-white/55">Back</button>
+                            </div>
+                            <input type="date" v-model="selectedWeek"
+                                class="w-full rounded-[11px] border border-white/[0.12] bg-white/[0.04] px-3 py-2 text-[12.5px] font-bold text-white outline-none" />
+                            <div class="h-[5px] overflow-hidden rounded-full bg-white/[0.08]">
+                                <div class="h-full rounded-full bg-[#4ade80]" :style="{ width: queuePct }"></div>
+                            </div>
+                        </div>
+
+                        <!-- Queue body -->
+                        <div class="flex flex-1 flex-col gap-[14px] overflow-y-auto px-[18px] pb-[130px] pt-4">
+
+                            <!-- Identity -->
+                            <div class="flex items-center gap-3">
+                                <div
+                                    class="flex h-[46px] w-[46px] flex-none items-center justify-center rounded-[14px] border border-[#60a5fa]/30 bg-[#60a5fa]/[0.15] text-[15px] font-black text-[#93c5fd]">
+                                    {{ queueWorker.avatar }}
+                                </div>
+                                <div class="flex flex-col gap-[2px]">
+                                    <div class="text-[19px] font-black -tracking-[0.01em]">{{ queueWorker.name }}</div>
+                                    <div class="text-[12px] text-white/40">{{ queueWorker.role }}</div>
+                                </div>
+                            </div>
+
+                            <!-- Net pay -->
+                            <div
+                                class="flex flex-col gap-[6px] rounded-[18px] border border-[#4ade80]/[0.22] bg-[#4ade80]/[0.07] p-4">
+                                <div class="text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#86efac]/65">Net
+                                    pay this week</div>
+                                <div class="text-[38px] font-black leading-none -tracking-[0.03em]"
+                                    :class="queueWorker.net < 0 ? 'text-[#f87171]' : 'text-[#4ade80]'">
+                                    {{ peso2(queueWorker.net) }}
+                                </div>
+                                <div class="text-[11.5px] text-white/45">
+                                    {{ peso2(queueWorker.pieces) }} pieces + {{ peso2(queueWorker.hours_pay) }} hours −
+                                    {{ peso2(queueWorker.total_deductions) }} deductions
+                                </div>
+                            </div>
+
+                            <!-- Pieces -->
+                            <div
+                                class="flex flex-col gap-[9px] rounded-2xl border border-white/[0.07] bg-white/[0.03] p-[14px]">
+                                <div class="flex items-center justify-between">
+                                    <div class="text-[10.5px] font-bold uppercase tracking-[0.12em] text-white/35">Pieces
+                                        from bodega</div>
+                                    <div class="text-[11.5px] font-bold text-white/40">
+                                        {{ queueWorker.pcs ? num(queueWorker.pcs) + ' pcs' : 'No deliveries this week' }}
+                                    </div>
+                                </div>
+                                <div v-for="line in queueWorker.delivery_lines" :key="line.name"
+                                    class="flex items-center justify-between gap-[10px]">
+                                    <div class="text-[13px] text-white/75">
+                                        {{ line.name }} <span class="text-white/35">· {{ num(line.pcs) }} pcs</span>
+                                    </div>
+                                    <div class="text-[13px] font-bold text-[#93c5fd]">{{ peso2(line.amount) }}</div>
+                                </div>
+                                <div v-if="!queueWorker.delivery_lines.length"
+                                    class="text-[12.5px] italic text-white/30">
+                                    No deliveries — paid by hours only.
+                                </div>
+                            </div>
+
+                            <!-- Hours -->
+                            <div
+                                class="flex flex-col gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.03] p-[14px]">
+                                <div class="text-[10.5px] font-bold uppercase tracking-[0.12em] text-white/35">Hours this
+                                    week</div>
+
+                                <div class="flex items-center gap-[10px]">
+                                    <div class="flex flex-1 flex-col gap-[2px]">
+                                        <div class="text-[13.5px] font-bold text-white">In-house</div>
+                                        <div class="text-[11px] text-white/35">
+                                            ₱{{ (queueWorker.regular_rate || 0).toLocaleString() }} / hr · {{
+                                                peso2(queueWorker.paid_by_hours?.inhouse) }}
+                                        </div>
+                                    </div>
+                                    <button @click="stepHours(queueWorker, 'inhouse', -1)"
+                                        :disabled="!!queueWorker.confirmed_at"
+                                        class="h-11 w-11 flex-none rounded-xl border border-white/[0.12] bg-white/[0.04] text-[20px] font-bold text-white disabled:opacity-40">−</button>
+                                    <div class="w-[52px] text-center text-[21px] font-black text-white">{{
+                                        num(queueWorker.regular_hours) }}</div>
+                                    <button @click="stepHours(queueWorker, 'inhouse', 1)"
+                                        :disabled="!!queueWorker.confirmed_at"
+                                        class="h-11 w-11 flex-none rounded-xl border border-[#60a5fa]/35 bg-[#60a5fa]/[0.14] text-[20px] font-bold text-[#93c5fd] disabled:opacity-40">+</button>
+                                </div>
+
+                                <div class="flex items-center gap-[10px]">
+                                    <div class="flex flex-1 flex-col gap-[2px]">
+                                        <div class="text-[13.5px] font-bold text-white">Assistant</div>
+                                        <div class="text-[11px] text-white/35">
+                                            ₱{{ (queueWorker.assistant_rate || 0).toLocaleString() }} / hr · {{
+                                                peso2(queueWorker.paid_by_hours?.assistant) }}
+                                        </div>
+                                    </div>
+                                    <button @click="stepHours(queueWorker, 'assistant', -1)"
+                                        :disabled="!!queueWorker.confirmed_at"
+                                        class="h-11 w-11 flex-none rounded-xl border border-white/[0.12] bg-white/[0.04] text-[20px] font-bold text-white disabled:opacity-40">−</button>
+                                    <div class="w-[52px] text-center text-[21px] font-black text-white">{{
+                                        num(queueWorker.assistant_hours) }}</div>
+                                    <button @click="stepHours(queueWorker, 'assistant', 1)"
+                                        :disabled="!!queueWorker.confirmed_at"
+                                        class="h-11 w-11 flex-none rounded-xl border border-[#60a5fa]/35 bg-[#60a5fa]/[0.14] text-[20px] font-bold text-[#93c5fd] disabled:opacity-40">+</button>
+                                </div>
+
+                                <div class="flex gap-2">
+                                    <button @click="stepHours(queueWorker, 'inhouse', 8)"
+                                        :disabled="!!queueWorker.confirmed_at"
+                                        class="min-h-[44px] flex-1 rounded-[11px] border border-white/[0.12] bg-white/[0.04] py-[11px] text-[12px] font-bold text-white/70 disabled:opacity-40">+8
+                                        hrs day</button>
+                                    <button @click="setHours(queueWorker, 'inhouse', 48); clearDraft(queueWorker.id, 'inhouse')"
+                                        :disabled="!!queueWorker.confirmed_at"
+                                        class="min-h-[44px] flex-1 rounded-[11px] border border-white/[0.12] bg-white/[0.04] py-[11px] text-[12px] font-bold text-white/70 disabled:opacity-40">6-day
+                                        week 48</button>
+                                    <button @click="stepHours(queueWorker, 'assistant', 8)"
+                                        :disabled="!!queueWorker.confirmed_at"
+                                        class="min-h-[44px] flex-1 rounded-[11px] border border-white/[0.12] bg-white/[0.04] py-[11px] text-[12px] font-bold text-white/70 disabled:opacity-40">Asst
+                                        +8</button>
+                                </div>
+                            </div>
+
+                            <!-- Deductions -->
+                            <div
+                                class="flex flex-col gap-[10px] rounded-2xl border border-white/[0.07] bg-white/[0.03] p-[14px]">
+                                <div class="text-[10.5px] font-bold uppercase tracking-[0.12em] text-white/35">Deductions
+                                    · pre-filled</div>
+                                <div v-for="f in queueDedFields(queueWorker)" :key="f.key"
+                                    class="flex items-center gap-[10px]">
+                                    <div class="flex flex-1 flex-col gap-[2px]">
+                                        <div class="text-[13.5px] font-bold text-white">{{ f.label }}</div>
+                                        <div class="text-[11px] text-white/35">{{ f.hint }}</div>
+                                    </div>
+                                    <div class="min-w-[64px] text-right text-[14px] font-black"
+                                        :class="isSkipped(queueWorker, f.key) ? 'text-white/30' : 'text-[#fca5a5]'">
+                                        {{ isSkipped(queueWorker, f.key) ? 'Skipped' :
+                                            peso2(queueWorker.deductions?.[f.key]) }}
+                                    </div>
+                                    <button @click="toggleSkip(queueWorker, f.key)"
+                                        :disabled="!!queueWorker.confirmed_at"
+                                        class="min-h-[38px] rounded-[10px] border border-white/[0.12] bg-white/[0.04] px-[11px] py-[9px] text-[11.5px] font-bold text-white/60 disabled:opacity-40">
+                                        {{ isSkipped(queueWorker, f.key) ? 'Include' : 'Skip' }}
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- Negative net warning -->
+                            <div v-if="queueWorker.net < 0 && !warnDismissed[queueWorker.id]"
+                                class="flex flex-col gap-2 rounded-2xl border border-[#f87171]/30 bg-[#f87171]/[0.09] p-[14px]">
+                                <div class="text-[12.5px] font-bold leading-[1.5] text-[#fca5a5]">
+                                    Net is negative. Carry {{ peso2(-queueWorker.net) }} to next week instead of
+                                    deducting it now?
+                                </div>
+                                <div class="flex gap-2">
+                                    <button @click="carryToNextWeek(queueWorker)"
+                                        class="min-h-[44px] flex-1 rounded-[11px] border border-[#f87171]/40 bg-[#f87171]/[0.14] py-[11px] text-[12.5px] font-bold text-[#fca5a5]">Carry
+                                        to next week</button>
+                                    <button @click="deductNow(queueWorker)"
+                                        class="min-h-[44px] flex-1 rounded-[11px] border border-white/[0.12] py-[11px] text-[12.5px] font-bold text-white/60">Deduct
+                                        now</button>
+                                </div>
+                            </div>
+
+                            <div v-if="autosaveState[queueWorker.id] === 'error'"
+                                class="text-[11.5px] font-bold text-[#fca5a5]">
+                                Autosave failed — this worker is not saved yet.
+                            </div>
+
+                            <button v-if="queueWorker.confirmed_at" @click="reopenWorker(queueWorker)"
+                                class="min-h-[44px] rounded-[11px] border border-[#fbbf24]/30 bg-[#fbbf24]/[0.08] py-[11px] text-[12.5px] font-bold text-[#fcd34d]">
+                                Reopen this payout for last-minute changes
                             </button>
                         </div>
 
-                        <div class="relative">
-                            <input type="date" v-model="selectedWeek"
-                                class="w-full sm:w-auto bg-gray-700 text-white px-4 py-2 rounded-lg border border-gray-600 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500" />
+                        <!-- Sticky footer -->
+                        <div
+                            class="absolute inset-x-0 bottom-0 flex gap-[10px] bg-gradient-to-b from-transparent to-[#0b0f11] px-[18px] pb-5 pt-[14px]">
+                            <button @click="queueNext"
+                                class="min-h-[52px] rounded-2xl border border-white/[0.14] bg-white/[0.04] px-[18px] py-[15px] text-[14px] font-bold text-white/65">Skip</button>
+                            <button @click="queueConfirm"
+                                class="min-h-[52px] flex-1 rounded-2xl bg-[#16a34a] py-[15px] text-[14.5px] font-black text-white">
+                                {{ queueWorker.confirmed_at ? 'Committed ✓ · Next' : 'Confirm & next' }}
+                            </button>
                         </div>
-                        <button @click="commitAll" :disabled="!readyToCommit || isProcessing"
-                            class="flex items-center justify-center gap-2 px-6 py-2 bg-green-600 hover:bg-green-700 disabled:bg-gray-600 disabled:cursor-not-allowed text-white font-medium rounded-lg transition-colors duration-200">
-                            <svg v-if="isProcessing" class="animate-spin h-5 w-5 text-white"
-                                xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor"
-                                    stroke-width="4">
-                                </circle>
-                                <path class="opacity-75" fill="currentColor"
-                                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z">
-                                </path>
-                            </svg>
-                            <span>{{ isProcessing ? 'Processing...' : 'Commit All Payouts' }}</span>
-                        </button>
                     </div>
                 </div>
-            </header>
-
-            <!-- Summary Table (Desktop) -->
-            <div v-if="!isLoading && !error && workers.length > 0" class="hidden md:block bg-gray-800 rounded-xl overflow-hidden mb-6">
-                <div class="p-4 border-b border-gray-700">
-                    <h2 class="text-lg font-semibold text-white">📋 Payroll Summary</h2>
-                    <p class="text-sm text-gray-400">Quick overview - click row to edit, or commit directly</p>
-                </div>
-                <div class="overflow-x-auto">
-                    <table class="min-w-full text-sm text-white/80 table-auto">
-                        <thead class="border-b border-white/10 bg-gray-700/50">
-                            <tr>
-                                <th class="text-left py-3 px-4">Name</th>
-                                <th class="text-right py-3 px-4">Gross</th>
-                                <th class="text-right py-3 px-4">Deductions</th>
-                                <th class="text-right py-3 px-4">Additions</th>
-                                <th class="text-right py-3 px-4">Net Pay</th>
-                                <th class="text-center py-3 px-4">Status</th>
-                                <th class="text-center py-3 px-4">Action</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr v-for="worker in filteredWorkers" :key="'summary-' + worker.id"
-                                @click="openPayrollEditor(worker)"
-                                class="border-b border-white/5 hover:bg-white/5 cursor-pointer transition-colors">
-                                <td class="py-3 px-4 font-medium">
-                                    <div class="flex items-center gap-2">
-                                        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-500/20 to-purple-500/20 flex items-center justify-center text-xs font-bold">
-                                            {{ worker.avatar }}
-                                        </div>
-                                        {{ worker.name }}
-                                    </div>
-                                </td>
-                                <td class="py-3 px-4 text-right text-blue-400">₱{{ (worker.gross || 0).toLocaleString() }}</td>
-                                <td class="py-3 px-4 text-right text-red-400">-₱{{ (worker.total_deductions || 0).toLocaleString() }}</td>
-                                <td class="py-3 px-4 text-right text-green-400">+₱{{ (worker.total_additions || 0).toLocaleString() }}</td>
-                                <td class="py-3 px-4 text-right font-bold" :class="worker.net >= 0 ? 'text-green-400' : 'text-red-400'">
-                                    ₱{{ (worker.net || 0).toLocaleString() }}
-                                </td>
-                                <td class="py-3 px-4 text-center">
-                                    <span v-if="worker.confirmed_at" class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium bg-green-500/20 text-green-400">
-                                        <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
-                                        </svg>
-                                        Committed
-                                    </span>
-                                    <span v-else class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium bg-yellow-500/20 text-yellow-400">
-                                        <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                                        </svg>
-                                        Pending
-                                    </span>
-                                </td>
-                                <td class="py-3 px-4 text-center" @click.stop>
-                                    <button v-if="!worker.confirmed_at" @click="commitWorker(worker)"
-                                        class="px-3 py-1 text-xs font-medium bg-green-600 hover:bg-green-700 text-white rounded-lg transition-colors">
-                                        Commit
-                                    </button>
-                                    <button v-else @click="openPayrollEditor(worker)"
-                                        class="px-3 py-1 text-xs font-medium bg-gray-600 hover:bg-gray-500 text-white rounded-lg transition-colors">
-                                        View
-                                    </button>
-                                </td>
-                            </tr>
-                        </tbody>
-                        <tfoot class="border-t border-white/10 bg-gray-700/30">
-                            <tr class="font-semibold">
-                                <td class="py-3 px-4">Total ({{ filteredWorkers.length }} workers)</td>
-                                <td class="py-3 px-4 text-right text-blue-400">₱{{ filteredWorkers.reduce((sum, w) => sum + (w.gross || 0), 0).toLocaleString() }}</td>
-                                <td class="py-3 px-4 text-right text-red-400">-₱{{ filteredWorkers.reduce((sum, w) => sum + (w.total_deductions || 0), 0).toLocaleString() }}</td>
-                                <td class="py-3 px-4 text-right text-green-400">+₱{{ filteredWorkers.reduce((sum, w) => sum + (w.total_additions || 0), 0).toLocaleString() }}</td>
-                                <td class="py-3 px-4 text-right text-white">₱{{ filteredWorkers.reduce((sum, w) => sum + (w.net || 0), 0).toLocaleString() }}</td>
-                                <td class="py-3 px-4 text-center">
-                                    <span class="text-xs text-gray-400">
-                                        {{ filteredWorkers.filter(w => w.confirmed_at).length }}/{{ filteredWorkers.length }} committed
-                                    </span>
-                                </td>
-                                <td class="py-3 px-4"></td>
-                            </tr>
-                        </tfoot>
-                    </table>
-                </div>
-            </div>
-
-            <!-- Mobile Summary Cards -->
-            <div v-if="!isLoading && !error && workers.length > 0" class="md:hidden space-y-3 mb-6">
-                <div class="bg-gray-800 rounded-xl p-4">
-                    <h2 class="text-lg font-semibold text-white mb-3">📋 Quick Summary</h2>
-                    <div class="space-y-2">
-                        <div v-for="worker in filteredWorkers" :key="'mobile-summary-' + worker.id"
-                            class="flex items-center justify-between p-3 bg-gray-700/50 rounded-lg"
-                            @click="openPayrollEditor(worker)">
-                            <div class="flex items-center gap-3">
-                                <div :class="[
-                                    'w-2 h-2 rounded-full',
-                                    worker.confirmed_at ? 'bg-green-500' : 'bg-yellow-500'
-                                ]"></div>
-                                <span class="font-medium text-white">{{ worker.name }}</span>
-                            </div>
-                            <div class="flex items-center gap-3">
-                                <span class="font-bold" :class="worker.net >= 0 ? 'text-green-400' : 'text-red-400'">
-                                    ₱{{ (worker.net || 0).toLocaleString() }}
-                                </span>
-                                <button v-if="!worker.confirmed_at" @click.stop="commitWorker(worker)"
-                                    class="px-2 py-1 text-xs bg-green-600 hover:bg-green-700 text-white rounded transition-colors">
-                                    ✓
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                    <!-- Mobile Total -->
-                    <div class="mt-4 pt-3 border-t border-gray-600 flex justify-between items-center">
-                        <span class="text-gray-400">Total Payroll</span>
-                        <span class="text-xl font-bold text-white">₱{{ filteredWorkers.reduce((sum, w) => sum + (w.net || 0), 0).toLocaleString() }}</span>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Loading State -->
-            <div v-if="isLoading" class="flex flex-col items-center justify-center py-12">
-                <div class="animate-spin rounded-full h-16 w-16 border-b-2 border-blue-500"></div>
-                <p class="mt-4 text-gray-400">Loading payroll data...</p>
-            </div>
-
-            <!-- Error State -->
-            <div v-else-if="error" class="bg-red-900/50 border border-red-500/50 rounded-xl p-6 text-center">
-                <svg class="w-12 h-12 text-red-500 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                        d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                <h3 class="text-lg font-medium text-red-500 mb-2">Error Loading Data</h3>
-                <p class="text-red-400 mb-4">{{ error }}</p>
-                <button @click="loadData"
-                    class="px-4 py-2 bg-red-500/20 hover:bg-red-500/30 text-red-500 rounded-lg transition-colors duration-200">
-                    Try Again
-                </button>
-            </div>
-
-            <!-- Empty State -->
-            <div v-else-if="workers.length === 0" class="text-center py-12">
-                <svg class="w-16 h-16 text-gray-600 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                        d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
-                </svg>
-                <h3 class="text-lg font-medium text-gray-400 mb-2">No Active Workers</h3>
-                <p class="text-gray-500">There are no active workers for this period.</p>
-            </div>
-
-            <!-- No Search Results -->
-            <div v-else-if="filteredWorkers.length === 0" class="text-center py-12">
-                <svg class="w-16 h-16 text-gray-600 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                        d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                </svg>
-                <h3 class="text-lg font-medium text-gray-400 mb-2">No Workers Found</h3>
-                <p class="text-gray-500">No workers match your search for "{{ searchQuery }}"</p>
-                <button @click="searchQuery = ''"
-                    class="mt-4 px-4 py-2 bg-blue-500/20 hover:bg-blue-500/30 text-blue-500 rounded-lg transition-colors duration-200">
-                    Clear Search
-                </button>
-            </div>
-
-            <!-- Workers Grid -->
-            <div v-else class="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-6">
-                <div v-for="worker in filteredWorkers" :key="worker.id"
-                    class="group bg-gray-800 rounded-xl overflow-hidden hover:ring-2 hover:ring-blue-500/50 transition-all duration-200">
-                    <!-- Worker Header -->
-                    <div class="p-6 border-b border-gray-700">
-                        <div class="flex items-start justify-between">
-                            <div class="flex items-center gap-4">
-                                <div class="relative">
-                                    <div
-                                        class="w-14 h-14 rounded-xl bg-gradient-to-br from-blue-500/20 to-purple-500/20 flex items-center justify-center text-xl font-bold text-white">
-                                        {{ worker.avatar }}
-                                    </div>
-                                    <div :class="[
-                                        'absolute -bottom-1 -right-1 w-4 h-4 rounded-full border-2 border-gray-800',
-                                        worker.confirmed_at ? 'bg-green-500' : 'bg-yellow-500'
-                                    ]" :title="worker.confirmed_at ? 'Committed' : 'Pending'"></div>
-                                </div>
-                                <div>
-                                    <h3 class="text-lg font-semibold text-white">{{ worker.name }}</h3>
-                                    <p class="text-sm text-gray-400">Week of {{ new
-                                        Date(worker.week_start).toLocaleDateString() }}</p>
-                                </div>
-                            </div>
-                            <div class="text-right">
-                                <div :class="[
-                                    'text-2xl font-bold',
-                                    worker.net > 0 ? 'text-green-400' : 'text-red-400'
-                                ]">
-                                    ₱{{ worker.net.toLocaleString() }}
-                                </div>
-                                <div class="text-xs text-gray-500">Net Pay</div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Worker Content -->
-                    <div class="p-4 space-y-4">
-                        <!-- Deliveries -->
-                        <div v-if="Object.keys(worker.deliveries).length > 0" class="bg-gray-700/50 rounded-lg p-4">
-                            <h4 class="text-sm font-medium text-gray-400 mb-3">Deliveries</h4>
-                            <div class="space-y-3">
-                                <template v-for="(products, category) in worker.deliveries" :key="category">
-                                    <div class="space-y-2">
-                                        <div class="flex justify-between text-sm">
-                                            <span class="text-gray-300">{{ category }}</span>
-                                            <span
-                                                class="text-blue-400 font-medium">{{Object.values(products).reduce((sum,
-                                                    p) => sum + p.quantity, 0)}} pcs</span>
-                                        </div>
-                                        <div class="space-y-1.5 pl-4">
-                                            <div v-for="(data, name) in products" :key="name"
-                                                class="flex justify-between text-xs">
-                                                <span class="text-gray-400">{{ name }}</span>
-                                                <span class="text-blue-400/80">{{ data.quantity }} pcs</span>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </template>
-                            </div>
-                        </div>
-
-                        <!-- Stock Summary -->
-                        <div class="grid grid-cols-2 gap-4">
-                            <!-- Current Stock -->
-                            <div class="bg-gray-700/50 rounded-lg p-4">
-                                <h4 class="text-sm font-medium text-gray-400 mb-3">Current Stock</h4>
-                                <div class="space-y-3">
-                                    <template v-for="(products, category) in worker.current_stock" :key="category">
-                                        <div class="space-y-2">
-                                            <div class="flex justify-between text-sm">
-                                                <span class="text-gray-300">{{ category }}</span>
-                                                <span
-                                                    class="text-green-400 font-medium">{{Object.values(products).reduce((sum,
-                                                        p) => sum + p.quantity, 0)}} pcs</span>
-                                            </div>
-                                            <div class="space-y-1.5 pl-4">
-                                                <div v-for="(data, name) in products" :key="name"
-                                                    class="flex justify-between text-xs">
-                                                    <span class="text-gray-400">{{ name }}</span>
-                                                    <span class="text-green-400/80">{{ data.quantity }} pcs</span>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </template>
-                                </div>
-                            </div>
-
-                            <!-- Previous Stock -->
-                            <div class="bg-gray-700/50 rounded-lg p-4">
-                                <h4 class="text-sm font-medium text-gray-400 mb-3">Previous Stock</h4>
-                                <div class="space-y-3">
-                                    <template v-for="(products, category) in worker.previous_stock" :key="category">
-                                        <div class="space-y-2">
-                                            <div class="flex justify-between text-sm">
-                                                <span class="text-gray-300">{{ category }}</span>
-                                                <span
-                                                    class="text-yellow-400 font-medium">{{Object.values(products).reduce((sum,
-                                                        p) => sum + p.quantity, 0)}} pcs</span>
-                                            </div>
-                                            <div class="space-y-1.5 pl-4">
-                                                <div v-for="(data, name) in products" :key="name"
-                                                    class="flex justify-between text-xs">
-                                                    <span class="text-gray-400">{{ name }}</span>
-                                                    <span class="text-yellow-400/80">{{ data.quantity }} pcs</span>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </template>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Returns Summary -->
-                        <div v-if="worker.returns_summary?.totals" class="bg-gray-700/50 rounded-lg p-4">
-                            <div class="flex items-center justify-between mb-3">
-                                <h4 class="text-sm font-medium text-gray-400">Returns & Labor</h4>
-                                <span v-if="worker.returns_summary.totals.labor_earnings > 0"
-                                    class="text-green-400 font-bold">
-                                    +₱{{ worker.returns_summary.totals.labor_earnings.toLocaleString() }}
-                                </span>
-                            </div>
-                            <div class="grid grid-cols-3 gap-3 text-center">
-                                <div v-if="worker.returns_summary.totals.repaired_quantity > 0"
-                                    class="bg-gray-700/30 rounded-lg p-2">
-                                    <div class="text-xs text-gray-400">Repaired</div>
-                                    <div class="text-sm font-medium text-blue-400">{{
-                                        worker.returns_summary.totals.repaired_quantity }} pcs
-                                    </div>
-                                </div>
-                                <div v-if="worker.returns_summary.totals.transformed_quantity > 0"
-                                    class="bg-gray-700/30 rounded-lg p-2">
-                                    <div class="text-xs text-gray-400">Transformed</div>
-                                    <div class="text-sm font-medium text-purple-400">{{
-                                        worker.returns_summary.totals.transformed_quantity }}
-                                        pcs</div>
-                                </div>
-                                <div v-if="worker.returns_summary.totals.returned_quantity > 0"
-                                    class="bg-gray-700/30 rounded-lg p-2">
-                                    <div class="text-xs text-gray-400">Returned</div>
-                                    <div class="text-sm font-medium text-red-400">{{
-                                        worker.returns_summary.totals.returned_quantity }} pcs
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Deductions -->
-                        <div class="bg-gray-700/50 rounded-lg p-4">
-                            <div class="flex items-center justify-between mb-3">
-                                <h4 class="text-sm font-medium text-gray-400">Deductions</h4>
-                                <span class="text-red-400 font-bold">-₱{{ worker.total_deductions.toLocaleString()
-                                }}</span>
-                            </div>
-                            <div class="space-y-2">
-                                <!-- Show all deduction types -->
-                                <div v-if="worker.deductions?.sss > 0" class="flex justify-between text-sm">
-                                    <span class="text-gray-400">SSS</span>
-                                    <span class="text-red-400">₱{{ worker.deductions.sss.toLocaleString() }}</span>
-                                </div>
-                                <div v-if="worker.deductions?.philhealth > 0" class="flex justify-between text-sm">
-                                    <span class="text-gray-400">PhilHealth</span>
-                                    <span class="text-red-400">₱{{ worker.deductions.philhealth.toLocaleString() }}</span>
-                                </div>
-                                <div v-if="worker.deductions?.pagibig > 0" class="flex justify-between text-sm">
-                                    <span class="text-gray-400">Pag-IBIG</span>
-                                    <span class="text-red-400">₱{{ worker.deductions.pagibig.toLocaleString() }}</span>
-                                </div>
-                                <div v-if="worker.deductions?.loan > 0" class="flex justify-between text-sm">
-                                    <span class="text-gray-400">Loan</span>
-                                    <span class="text-red-400">₱{{ worker.deductions.loan.toLocaleString() }}</span>
-                                </div>
-                                <div v-if="worker.deductions?.cash_advance > 0" class="flex justify-between text-sm">
-                                    <span class="text-gray-400">Cash Advance</span>
-                                    <span class="text-red-400">₱{{ worker.deductions.cash_advance.toLocaleString() }}</span>
-                                </div>
-                                <div v-if="worker.deductions?.uniform > 0" class="flex justify-between text-sm">
-                                    <span class="text-gray-400">Uniform</span>
-                                    <span class="text-red-400">₱{{ worker.deductions.uniform.toLocaleString() }}</span>
-                                </div>
-                                <div v-if="worker.deductions?.tools > 0" class="flex justify-between text-sm">
-                                    <span class="text-gray-400">Tools</span>
-                                    <span class="text-red-400">₱{{ worker.deductions.tools.toLocaleString() }}</span>
-                                </div>
-                                <div v-if="worker.deductions?.others > 0" class="flex justify-between text-sm">
-                                    <span class="text-gray-400">Others</span>
-                                    <span class="text-red-400">₱{{ worker.deductions.others.toLocaleString() }}</span>
-                                </div>
-                                <!-- Show savings deduction from payouts table or fallback to separate savings field -->
-                                <div v-if="(worker.deductions?.savings > 0) || (worker.savings > 0)" class="flex justify-between text-sm">
-                                    <div class="flex items-center gap-2">
-                                        <span class="text-gray-400">Savings</span>
-                                        <span v-if="worker.total_savings > 0" class="text-xs text-green-400">(₱{{ worker.total_savings.toLocaleString() }})</span>
-                                    </div>
-                                    <span class="text-red-400">₱{{ (worker.deductions?.savings || worker.savings || 0).toLocaleString() }}</span>
-                                </div>
-                                <!-- Any other deductions not explicitly listed -->
-                                <template v-for="(value, key) in worker.deductions" :key="key">
-                                    <div v-if="value > 0 && !['sss', 'philhealth', 'pagibig', 'loan', 'cash_advance', 'uniform', 'tools', 'others', 'savings'].includes(key)" class="flex justify-between text-sm">
-                                        <span class="text-gray-400">{{ key.charAt(0).toUpperCase() + key.slice(1).replace('_', ' ') }}</span>
-                                        <span class="text-red-400">₱{{ value.toLocaleString() }}</span>
-                                    </div>
-                                </template>
-                            </div>
-                        </div>
-
-                        <!-- Outstanding Loan -->
-                        <div v-if="worker.loan_balance > 0" class="bg-yellow-500/10 rounded-lg p-4">
-                            <div class="flex items-center gap-3">
-                                <svg class="w-5 h-5 text-yellow-500" fill="none" stroke="currentColor"
-                                    viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                        d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                                </svg>
-                                <div>
-                                    <div class="text-sm text-gray-400">Outstanding Loan</div>
-                                    <div class="text-lg font-bold text-yellow-500">₱{{
-                                        worker.loan_balance.toLocaleString()
-                                    }}</div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Footer Actions -->
-                    <div class="p-4 bg-gray-700/30 flex justify-between">
-                        <button v-if="!worker.confirmed_at" @click="commitWorker(worker)"
-                            class="flex items-center gap-2 px-4 py-2 text-sm text-green-400 hover:text-white transition-colors duration-200">
-                            <span>Commit Payout</span>
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                    d="M5 13l4 4L19 7" />
-                            </svg>
-                        </button>
-                        <div v-else class="flex items-center gap-2 px-4 py-2 text-sm text-gray-500">
-                            <svg class="w-4 h-4 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                    d="M5 13l4 4L19 7" />
-                            </svg>
-                            <span>Committed</span>
-                        </div>
-                        <button @click="openPayrollEditor(worker)"
-                            class="flex items-center gap-2 px-4 py-2 text-sm text-blue-400 hover:text-white transition-colors duration-200">
-                            <span>Edit Details</span>
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                    d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
-                            </svg>
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </div>
+        </template>
     </div>
 </template>
-
-<style scoped>
-.grid {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
-}
-</style>

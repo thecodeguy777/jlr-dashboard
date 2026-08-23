@@ -1,7 +1,7 @@
 /* eslint-disable prettier/prettier */
 // prettier-ignore
 <script setup>
-import { ref, computed, watch, onMounted, toRefs } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, toRefs } from 'vue'
 import { supabase } from '@/lib/supabase'
 
 const props = defineProps({
@@ -12,6 +12,9 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['close', 'save'])
+
+// Money precision helper - PHP amounts are rounded to 2 decimals
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100
 
 // Keep track of initial data for comparison
 const initialData = {
@@ -34,7 +37,7 @@ const initialData = {
             }
     ) : { inhouse: 0, assistant: 0 },
     deductions: {
-        contributions: props.worker?.deductions?.sss === 245 ? 245 : 0,
+        contributions: Number(props.worker?.deductions?.sss || 0),
         loan: Number(props.worker?.deductions?.loan || 0),
         cash_advance: Number(props.worker?.deductions?.cash_advance || 0)
     },
@@ -50,8 +53,8 @@ const initialData = {
     }
 }
 
-// State management
-const payrollData = ref({ ...initialData })
+// State management (deep clone so nested edits don't mutate initialData too)
+const payrollData = ref(JSON.parse(JSON.stringify(initialData)))
 
 // Add returns data state
 const returnsData = ref({
@@ -59,77 +62,36 @@ const returnsData = ref({
     as_worker: []
 })
 
-console.log('\n=== PayrollEditor Initialization ===')
-console.log('Raw worker props:', {
-    name: props.worker?.name,
-    paid_by_hours: props.worker?.paid_by_hours,
-    gross_income: props.worker?.gross,
-    deductions: props.worker?.deductions,
-    rates: {
-        inhouse_rate: props.worker?.inhouse_rate,
-        regular_rate: props.worker?.regular_rate,
-        assistant_rate: props.worker?.assistant_rate,
-        hourly_rate: props.worker?.hourly_rate
-    },
-    hours: {
-        regular_hours: props.worker?.regular_hours,
-        assistant_hours: props.worker?.assistant_hours
-    }
-})
-
-console.log('Calculated initial rates:', {
-    inhouse: Number(props.worker?.regular_rate || props.worker?.inhouse_rate || props.worker?.hourly_rate || 56.25),
-    assistant: Number(props.worker?.assistant_rate || 75.00)
-})
+// Set once the user types into the manual Gross Income field - stops the
+// auto-recompute watchers from overwriting their number.
+const grossManuallyEdited = ref(false)
 
 // Initialize hours from paid_by_hours if available
 if (props.worker?.paid_by_hours) {
-    console.log('Processing paid_by_hours:', {
-        raw: props.worker.paid_by_hours,
-        type: typeof props.worker.paid_by_hours
-    })
-
     if (typeof props.worker.paid_by_hours === 'number') {
         // Legacy format: all hours are inhouse hours
         const inhouseRate = Number(props.worker?.regular_rate || props.worker?.inhouse_rate || 56.25)
-        payrollData.value.hours.inhouse = Math.round(Number(props.worker.paid_by_hours) / inhouseRate)
+        payrollData.value.hours.inhouse = round2(Number(props.worker.paid_by_hours) / inhouseRate)
         payrollData.value.hours.assistant = 0
         payrollData.value.paid_by_hours = {
             inhouse: Number(props.worker.paid_by_hours),
             assistant: 0
         }
-
-        console.log('Processed legacy format:', {
-            inhouseRate,
-            paid_by_hours: payrollData.value.paid_by_hours,
-            hours: payrollData.value.hours
-        })
     } else {
         // New JSONB format
         const inhouseRate = Number(props.worker?.regular_rate || props.worker?.inhouse_rate || 56.25)
         const assistantRate = Number(props.worker?.assistant_rate || 75.00)
 
-        payrollData.value.hours.inhouse = Math.round(Number(props.worker.paid_by_hours.inhouse || 0) / inhouseRate)
-        payrollData.value.hours.assistant = Math.round(Number(props.worker.paid_by_hours.assistant || 0) / assistantRate)
+        payrollData.value.hours.inhouse = round2(Number(props.worker.paid_by_hours.inhouse || 0) / inhouseRate)
+        payrollData.value.hours.assistant = round2(Number(props.worker.paid_by_hours.assistant || 0) / assistantRate)
 
         payrollData.value.paid_by_hours = {
             inhouse: Number(props.worker.paid_by_hours.inhouse || 0),
             assistant: Number(props.worker.paid_by_hours.assistant || 0)
         }
-
-        console.log('Processed JSONB format:', {
-            rates: { inhouseRate, assistantRate },
-            paid_by_hours: payrollData.value.paid_by_hours,
-            hours: payrollData.value.hours
-        })
     }
 } else if (props.worker?.regular_hours || props.worker?.assistant_hours) {
     // If we have explicit hours, use those
-    console.log('Using explicit hours:', {
-        regular_hours: props.worker.regular_hours,
-        assistant_hours: props.worker.assistant_hours
-    })
-
     const inhouseRate = Number(props.worker?.regular_rate || props.worker?.inhouse_rate || 56.25)
     const assistantRate = Number(props.worker?.assistant_rate || 75.00)
 
@@ -139,43 +101,20 @@ if (props.worker?.paid_by_hours) {
     }
 
     payrollData.value.paid_by_hours = {
-        inhouse: Math.round(Number(props.worker.regular_hours || 0) * inhouseRate),
-        assistant: Math.round(Number(props.worker.assistant_hours || 0) * assistantRate)
+        inhouse: round2(Number(props.worker.regular_hours || 0) * inhouseRate),
+        assistant: round2(Number(props.worker.assistant_hours || 0) * assistantRate)
     }
-
-    console.log('Calculated paid_by_hours from explicit hours:', {
-        rates: { inhouseRate, assistantRate },
-        hours: payrollData.value.hours,
-        paid_by_hours: payrollData.value.paid_by_hours
-    })
 }
 
 // If no paid_by_hours but gross is available, calculate hours from gross
 if (!props.worker?.paid_by_hours && props.worker?.gross) {
-    console.log('No paid_by_hours, calculating from gross:', {
-        gross: props.worker.gross,
-        rate: props.worker?.regular_rate || props.worker?.inhouse_rate || 56.25
-    })
-
     const inhouseRate = Number(props.worker?.regular_rate || props.worker?.inhouse_rate || 56.25)
     const grossAmount = Number(props.worker.gross)
-    const calculatedHours = Math.round(grossAmount / inhouseRate)
+    const calculatedHours = round2(grossAmount / inhouseRate)
 
     payrollData.value.hours.inhouse = calculatedHours
     payrollData.value.paid_by_hours.inhouse = grossAmount
-
-    console.log('Calculated from gross:', {
-        hours: payrollData.value.hours,
-        paid_by_hours: payrollData.value.paid_by_hours
-    })
 }
-
-console.log('Final payrollData:', {
-    hours: payrollData.value.hours,
-    rates: payrollData.value.rates,
-    paid_by_hours: payrollData.value.paid_by_hours,
-    gross_income: payrollData.value.gross_income
-})
 
 const activeSection = ref('hours') // ['hours', 'deductions', 'additions', 'history']
 const showHistoryPanel = ref(false)
@@ -202,7 +141,6 @@ const showBreakdown = ref(false)
 
 // Initialize immediately when component mounts
 onMounted(async () => {
-    console.log('Component mounted, initializing with worker:', props.worker)
     if (props.worker) {
         await Promise.all([
             initializeDeductions(),
@@ -210,17 +148,16 @@ onMounted(async () => {
             fetchReturnsData()  // Add returns data fetch
         ])
     }
+
+    // Let the derived watchers (gross recompute) settle before snapshotting,
+    // otherwise simply opening a worker would look dirty and autosave a write.
+    await nextTick()
+    lastSavedSnapshot = JSON.stringify(buildPayoutPayload())
+    ready.value = true
 })
 
 // Function to initialize deductions
 async function initializeDeductions() {
-    console.log('Initializing deductions for worker:', {
-        id: props.worker.id,  // Change from employee_id to id
-        loan_balance: props.worker.loan_balance,
-        total_savings: props.worker.total_savings,
-        current_deductions: props.worker.deductions  // Log current deductions
-    })
-
     try {
         // Get most recent payout for deductions
         const { data: lastPayout, error: payoutError } = await supabase
@@ -230,8 +167,6 @@ async function initializeDeductions() {
             .order('week_start', { ascending: false })
             .limit(1)
             .single()
-
-        console.log('Last payout found:', lastPayout)
 
         if (payoutError) {
             console.error('Error fetching last payout:', payoutError)
@@ -243,18 +178,15 @@ async function initializeDeductions() {
                 suggestedDeductions.value.sss = props.worker.deductions.sss
                 payrollData.value.deductions.contributions = props.worker.deductions.sss
                 sssSource.value = 'current'
-                console.log('Set SSS from current payout:', props.worker.deductions.sss)
             }
 
             if (props.worker.deductions.loan) {
                 suggestedDeductions.value.loan = props.worker.deductions.loan
                 payrollData.value.deductions.loan = props.worker.deductions.loan
-                console.log('Set loan from current payout:', props.worker.deductions.loan)
             }
 
             if (props.worker.deductions.cash_advance) {
                 payrollData.value.deductions.cash_advance = Number(props.worker.deductions.cash_advance)
-                console.log('Set cash advance from current payout:', props.worker.deductions.cash_advance)
             }
         }
 
@@ -265,13 +197,11 @@ async function initializeDeductions() {
                 suggestedDeductions.value.sss = lastPayout.deductions.sss
                 payrollData.value.deductions.contributions = lastPayout.deductions.sss
                 sssSource.value = 'historical'
-                console.log('Auto-populated SSS from last payout:', lastPayout.deductions.sss)
             } else {
                 // If no historical data, suggest standard SSS amount (245)
                 suggestedDeductions.value.sss = 245
                 payrollData.value.deductions.contributions = 245
                 sssSource.value = 'default'
-                console.log('Applied default SSS contribution:', 245)
             }
         }
 
@@ -280,21 +210,16 @@ async function initializeDeductions() {
             // Set previous loan deduction if it exists
             if (lastPayout.deductions.loan) {
                 suggestedDeductions.value.loan = lastPayout.deductions.loan
-                console.log('Found previous loan deduction:', lastPayout.deductions.loan)
             }
 
             // Set previous cash advance if it exists
             if (lastPayout.deductions.cash_advance) {
                 payrollData.value.deductions.cash_advance = Number(lastPayout.deductions.cash_advance)
-                console.log('Found previous cash advance:', lastPayout.deductions.cash_advance)
             }
         }
 
         // Calculate loan deduction if there's a balance
         if (props.worker.loan_balance > 0) {
-            console.log('Worker has loan balance:', props.worker.loan_balance)
-            console.log('Fetching loan data for worker_id:', props.worker.id)
-
             // Fetch ALL active loans for the worker (both cash and asset loans)
             const { data: loansData, error: loanError } = await supabase
                 .from('loans')
@@ -307,8 +232,6 @@ async function initializeDeductions() {
                 console.error('Error fetching loan data:', loanError)
             }
 
-            console.log('Loans data retrieved:', loansData)
-
             if (loansData && loansData.length > 0) {
                 let totalSuggestedLoan = 0
 
@@ -316,29 +239,21 @@ async function initializeDeductions() {
                     if (loan.loan_category === 'asset' && loan.weekly_deduction) {
                         // Asset loan: use fixed weekly deduction
                         totalSuggestedLoan += loan.weekly_deduction
-                        console.log(`Asset loan weekly deduction: ${loan.weekly_deduction}`)
                     } else {
                         // Cash loan: calculate 1/8 of original amount, capped at remaining balance
                         const weeklyPayment = Math.round(loan.amount / 8)
                         const cappedPayment = Math.min(weeklyPayment, loan.balance)
                         totalSuggestedLoan += cappedPayment
-                        console.log(`Cash loan payment: ${cappedPayment} (1/8 of ${loan.amount}, balance: ${loan.balance})`)
                     }
                 })
 
-                console.log('Total suggested loan payment:', totalSuggestedLoan)
                 suggestedDeductions.value.loan = totalSuggestedLoan
 
                 // Only set the actual deduction if there's no existing loan deduction
                 if (!payrollData.value.deductions.loan || payrollData.value.deductions.loan === 0) {
                     payrollData.value.deductions.loan = totalSuggestedLoan
-                    console.log('Applied suggested loan payment to payroll data:', totalSuggestedLoan)
                 }
-            } else {
-                console.log('No active loans with balance found')
             }
-        } else {
-            console.log('Worker has no loan balance')
         }
 
         // Get most recent savings amount
@@ -351,8 +266,6 @@ async function initializeDeductions() {
             .limit(1)
             .single()
 
-        console.log('Last savings found:', lastSavings)
-
         if (savingsError) {
             console.error('Error fetching savings:', savingsError)
         }
@@ -361,11 +274,7 @@ async function initializeDeductions() {
         if (lastSavings?.amount) {
             suggestedDeductions.value.savings = lastSavings.amount
             payrollData.value.savings = lastSavings.amount
-            console.log('Set savings to:', lastSavings.amount)
         }
-
-        console.log('Final suggested deductions:', suggestedDeductions.value)
-        console.log('Final payroll data:', payrollData.value)
     } catch (error) {
         console.error('Error initializing deductions:', error)
     }
@@ -373,7 +282,6 @@ async function initializeDeductions() {
 
 // Watch for worker changes
 watch(() => props.worker?.id, async (newId, oldId) => {
-    console.log('Worker ID changed:', { newId, oldId })
     if (newId && newId !== oldId) {
         await initializeDeductions()
     }
@@ -400,27 +308,22 @@ watch(() => [payrollData.value.hours.inhouse, payrollData.value.hours.assistant]
     const assistantRate = Number(payrollData.value.rates.assistant)
 
     payrollData.value.paid_by_hours = {
-        inhouse: Math.round(Number(newInhouse || 0) * inhouseRate),
-        assistant: Math.round(Number(newAssistant || 0) * assistantRate)
+        inhouse: round2(Number(newInhouse || 0) * inhouseRate),
+        assistant: round2(Number(newAssistant || 0) * assistantRate)
     }
 
     // Update gross income: Net Delivered (stock movement) + Hours Paid
-    const stockMovement = grossPayCalculation.value.netMovement.value
-    const hoursPaid = payrollData.value.paid_by_hours.inhouse + payrollData.value.paid_by_hours.assistant
-    payrollData.value.gross_income = stockMovement + hoursPaid
-
-    console.log('Hours changed:', {
-        hours: { inhouse: newInhouse, assistant: newAssistant },
-        rates: { inhouse: inhouseRate, assistant: assistantRate },
-        paid_by_hours: payrollData.value.paid_by_hours,
-        gross: payrollData.value.gross_income
-    })
+    // ...unless the user typed their own gross amount.
+    if (!grossManuallyEdited.value) {
+        const stockMovement = grossPayCalculation.value.netMovement.value
+        const hoursPaid = payrollData.value.paid_by_hours.inhouse + payrollData.value.paid_by_hours.assistant
+        payrollData.value.gross_income = round2(stockMovement + hoursPaid)
+    }
 }, { deep: true })
 
 // Watch for worker changes to refetch data
 watch(() => props.worker, async (newWorker, oldWorker) => {
     if (newWorker?.id !== oldWorker?.id) {  // Change from employee_id to id
-        console.log('Worker changed, refetching historical deductions')
         await fetchHistoricalDeductions()
     }
 }, { immediate: true, deep: true })
@@ -430,15 +333,15 @@ watch(() => props.worker?.paid_by_hours, (newPaidByHours) => {
     if (!newPaidByHours) return;
 
     if (typeof newPaidByHours === 'number') {
-        payrollData.value.hours.inhouse = Math.round(Number(newPaidByHours) / Number(payrollData.value.rates.inhouse));
+        payrollData.value.hours.inhouse = round2(Number(newPaidByHours) / Number(payrollData.value.rates.inhouse));
         payrollData.value.hours.assistant = 0;
         payrollData.value.paid_by_hours = {
             inhouse: Number(newPaidByHours),
             assistant: 0
         };
     } else {
-        payrollData.value.hours.inhouse = Math.round(Number(newPaidByHours.inhouse || 0) / Number(payrollData.value.rates.inhouse));
-        payrollData.value.hours.assistant = Math.round(Number(newPaidByHours.assistant || 0) / Number(payrollData.value.rates.assistant));
+        payrollData.value.hours.inhouse = round2(Number(newPaidByHours.inhouse || 0) / Number(payrollData.value.rates.inhouse));
+        payrollData.value.hours.assistant = round2(Number(newPaidByHours.assistant || 0) / Number(payrollData.value.rates.assistant));
         payrollData.value.paid_by_hours = {
             inhouse: Number(newPaidByHours.inhouse || 0),
             assistant: Number(newPaidByHours.assistant || 0)
@@ -448,13 +351,8 @@ watch(() => props.worker?.paid_by_hours, (newPaidByHours) => {
 
 // Computed properties for derived values
 const totalHourlyPay = computed(() => {
-    const total = Number(payrollData.value.paid_by_hours.inhouse || 0) +
+    return Number(payrollData.value.paid_by_hours.inhouse || 0) +
         Number(payrollData.value.paid_by_hours.assistant || 0)
-    console.log('Calculating totalHourlyPay:', {
-        paid_by_hours: payrollData.value.paid_by_hours,
-        total
-    })
-    return total
 })
 
 const totalDeductions = computed(() => {
@@ -485,32 +383,13 @@ const hourlyTotals = computed(() => {
             amount: Number(payrollData.value.paid_by_hours.assistant || 0)
         }
     }
-    console.log('Calculating hourlyTotals:', totals)
-    console.log('Current payrollData.rates:', payrollData.value.rates)
-    console.log('Props worker rates:', {
-        regular_rate: props.worker?.regular_rate,
-        inhouse_rate: props.worker?.inhouse_rate,
-        assistant_rate: props.worker?.assistant_rate
-    })
     return totals
 })
 
 const totalHours = computed(() => {
     const inhouse = Number(payrollData.value.hours.inhouse || 0)
     const assistant = Number(payrollData.value.hours.assistant || 0)
-    const total = inhouse + assistant
-
-    console.log('Calculating totalHours:', {
-        inhouse,
-        assistant,
-        total,
-        raw: {
-            inhouse: payrollData.value.hours.inhouse,
-            assistant: payrollData.value.hours.assistant
-        }
-    })
-
-    return total
+    return round2(inhouse + assistant)
 })
 
 // Add returns summary computed property
@@ -523,9 +402,7 @@ const returnsSummary = computed(() => {
     }
 
     // Calculate earnings from repair/transform work
-    console.log('🔧 Repair worker data:', returnsData.value.as_repair_worker)
     returnsData.value.as_repair_worker.forEach(item => {
-        console.log('📊 Processing repair item:', item)
         summary.labor_earnings += Number(item.labor_cost || 0)
         if (item.type === 'repair') {
             summary.repaired_quantity += Number(item.quantity || 0)
@@ -539,7 +416,6 @@ const returnsSummary = computed(() => {
         summary.returned_quantity += Number(item.quantity || 0)
     })
 
-    console.log('💰 Labor earnings calculated:', summary.labor_earnings)
     return summary
 })
 
@@ -593,21 +469,10 @@ const deliverySummary = computed(() => {
             }
 
             Object.entries(products).forEach(([name, data]) => {
-                console.log('\n=== Price Debug for ' + name + ' ===')
-                console.log('Raw data:', data)
-                console.log('price_snapshot:', data.price_snapshot)
-                console.log('data keys available:', Object.keys(data))
-
                 // Price is stored directly in the stock record
                 const price = Number(data.price_snapshot || 0)
                 const quantity = Number(data.quantity || 0)
                 const value = quantity * price
-
-                console.log('Final calculated values:', {
-                    price,
-                    quantity,
-                    value
-                })
 
                 const item = {
                     name,
@@ -732,6 +597,14 @@ const grossPayCalculation = computed(() => {
     }
 })
 
+// Keep gross_income in sync with the stock movement + hours pay, so a payout
+// saved without touching the hours field still stores a current gross.
+// A manually typed gross always wins.
+watch(() => [grossPayCalculation.value.netMovement.value, totalHourlyPay.value], ([netMovement, hoursPaid]) => {
+    if (grossManuallyEdited.value) return
+    payrollData.value.gross_income = round2(Number(netMovement || 0) + Number(hoursPaid || 0))
+}, { immediate: true })
+
 // Helper for number input formatting
 function formatNumber(value) {
     return value ? Number(value).toFixed(2) : '0.00'
@@ -749,8 +622,126 @@ function formatPriceWithUnit(price) {
     return `₱${Number(price).toFixed(2)}`
 }
 
+// --- Autosave -----------------------------------------------------------
+// Uncommitted payouts are written straight from the editor on a debounce.
+// Committed payouts are never autosaved: they go through the explicit
+// "Save & Re-open" button so the parent can reset status/confirmed_at.
+const AUTOSAVE_DEBOUNCE_MS = 2000
+
+const isCommitted = computed(() => !!props.worker?.confirmed_at)
+const ready = ref(false)        // true once the onMounted init has finished
+const saveState = ref('idle')   // 'idle' | 'dirty' | 'saving' | 'saved'
+let autosaveTimer = null
+let pendingSave = null
+let lastSavedSnapshot = null
+
+function buildPayoutPayload() {
+    return {
+        employee_id: props.worker.id,
+        week_start: props.worker.week_start,
+        gross_income: round2(payrollData.value.gross_income),
+        paid_by_hours: payrollData.value.paid_by_hours,
+        rate_snapshots: payrollData.value.rates,
+        deductions: {
+            sss: payrollData.value.deductions.contributions || 0,
+            loan: payrollData.value.deductions.loan || 0,
+            cash_advance: payrollData.value.deductions.cash_advance || 0,
+            savings: payrollData.value.savings || 0
+        },
+        allowances: payrollData.value.allowances,
+        commissions: payrollData.value.commissions,
+        net_total: round2(netPay.value),
+        returns_summary: {
+            as_repair_worker: returnsData.value.as_repair_worker,
+            as_worker: returnsData.value.as_worker,
+            totals: returnsSummary.value
+        }
+    }
+}
+
+async function persistPayout() {
+    const payload = buildPayoutPayload()
+    const snapshot = JSON.stringify(payload)
+
+    // Nothing actually changed since the last successful write
+    if (snapshot === lastSavedSnapshot) {
+        saveState.value = 'saved'
+        return
+    }
+
+    saveState.value = 'saving'
+
+    try {
+        const { error } = await supabase
+            .from('payouts')
+            .upsert({
+                ...payload,
+                status: 'pending',
+                confirmed_at: null  // Stays uncommitted until the parent commits it
+            }, {
+                onConflict: 'employee_id,week_start'
+            })
+
+        if (error) throw error
+
+        lastSavedSnapshot = snapshot
+        hasUnsavedChanges.value = false
+        saveState.value = 'saved'
+    } catch (err) {
+        // No alert() here - this fires while the user is typing. The next
+        // change re-queues the save.
+        console.error('Autosave failed:', err)
+        saveState.value = 'dirty'
+    }
+}
+
+// Run any queued autosave right now and wait for it to land
+async function flushAutosave() {
+    if (autosaveTimer) {
+        clearTimeout(autosaveTimer)
+        autosaveTimer = null
+    }
+
+    if (pendingSave) await pendingSave
+    if (saveState.value === 'idle') return
+
+    pendingSave = persistPayout()
+    await pendingSave
+}
+
+// Debounced autosave trigger
+watch(payrollData, () => {
+    if (!ready.value || isCommitted.value) return
+    if (JSON.stringify(buildPayoutPayload()) === lastSavedSnapshot) return
+
+    saveState.value = 'dirty'
+
+    if (autosaveTimer) clearTimeout(autosaveTimer)
+    autosaveTimer = setTimeout(async () => {
+        autosaveTimer = null
+        if (pendingSave) await pendingSave  // keep writes ordered
+        pendingSave = persistPayout()
+    }, AUTOSAVE_DEBOUNCE_MS)
+}, { deep: true })
+
+onBeforeUnmount(() => {
+    // Never let a queued write fire after the modal is gone - closeModal()
+    // and saveChanges() already flush before emitting 'close'.
+    if (autosaveTimer) {
+        clearTimeout(autosaveTimer)
+        autosaveTimer = null
+    }
+})
+
 // Methods
-function closeModal() {
+async function closeModal() {
+    // Uncommitted payouts autosave, so flush what's queued instead of nagging
+    if (!isCommitted.value) {
+        await flushAutosave()
+        emit('close')
+        return
+    }
+
     if (hasUnsavedChanges.value) {
         if (confirm('You have unsaved changes. Are you sure you want to close?')) {
             emit('close')
@@ -778,9 +769,6 @@ async function fetchHistoricalDeductions() {
 
         // Calculate loan deduction if there's a balance
         if (props.worker.loan_balance > 0) {
-            console.log('Worker has loan balance:', props.worker.loan_balance)
-            console.log('Fetching loan data for worker_id:', props.worker.id)
-
             // Fetch ALL active loans for the worker (both cash and asset loans)
             const { data: loansData, error: loanError } = await supabase
                 .from('loans')
@@ -793,8 +781,6 @@ async function fetchHistoricalDeductions() {
                 console.error('Error fetching loan data:', loanError)
             }
 
-            console.log('Loans data retrieved:', loansData)
-
             if (loansData && loansData.length > 0) {
                 let totalSuggestedLoan = 0
 
@@ -802,29 +788,21 @@ async function fetchHistoricalDeductions() {
                     if (loan.loan_category === 'asset' && loan.weekly_deduction) {
                         // Asset loan: use fixed weekly deduction
                         totalSuggestedLoan += loan.weekly_deduction
-                        console.log(`Asset loan weekly deduction: ${loan.weekly_deduction}`)
                     } else {
                         // Cash loan: calculate 1/8 of original amount, capped at remaining balance
                         const weeklyPayment = Math.round(loan.amount / 8)
                         const cappedPayment = Math.min(weeklyPayment, loan.balance)
                         totalSuggestedLoan += cappedPayment
-                        console.log(`Cash loan payment: ${cappedPayment} (1/8 of ${loan.amount}, balance: ${loan.balance})`)
                     }
                 })
 
-                console.log('Total suggested loan payment:', totalSuggestedLoan)
                 suggestedDeductions.value.loan = totalSuggestedLoan
 
                 // Only set the actual deduction if there's no existing loan deduction
                 if (!payrollData.value.deductions.loan || payrollData.value.deductions.loan === 0) {
                     payrollData.value.deductions.loan = totalSuggestedLoan
-                    console.log('Applied suggested loan payment to payroll data:', totalSuggestedLoan)
                 }
-            } else {
-                console.log('No active loans with balance found')
             }
-        } else {
-            console.log('Worker has no loan balance')
         }
     } catch (error) {
         console.error('Error in fetchHistoricalDeductions:', error)
@@ -838,59 +816,18 @@ async function saveChanges() {
     isSaving.value = true
 
     try {
-        // Prepare the data for saving (savings are handled separately)
-        const payoutData = {
-            employee_id: props.worker.id,  // Change from employee_id to id
-            week_start: props.worker.week_start,
-            gross_income: Number(payrollData.value.gross_income) || 0,
-            paid_by_hours: payrollData.value.paid_by_hours,
-            rate_snapshots: payrollData.value.rates,
-            deductions: {
-                sss: payrollData.value.deductions.contributions || 0,
-                loan: payrollData.value.deductions.loan || 0,
-                cash_advance: payrollData.value.deductions.cash_advance || 0
-            },
-            allowances: payrollData.value.allowances,
-            commissions: payrollData.value.commissions,
-            net_total: netPay.value,
-            returns_summary: {
-                as_repair_worker: returnsData.value.as_repair_worker,
-                as_worker: returnsData.value.as_worker,
-                totals: returnsSummary.value
-            }
+        if (!isCommitted.value) {
+            // Autosave owns the writes here - just make sure nothing is still
+            // queued, then close. Emitting 'save' too would double-write.
+            await flushAutosave()
+            emit('close')
+            return
         }
 
-        console.log('Emitting save data to parent:', payoutData)
-
-        // Reset unsaved changes flag before emitting
+        // Committed payout: hand it to the parent, which re-opens it
+        // (status pending, confirmed_at null) and closes the modal itself.
         hasUnsavedChanges.value = false
-
-        // Emit save event to parent
-        emit('save', {
-            employee_id: props.worker.id,
-            week_start: props.worker.week_start,
-            gross_income: Number(payrollData.value.gross_income) || 0,
-            paid_by_hours: payrollData.value.paid_by_hours,
-            rate_snapshots: payrollData.value.rates,
-            deductions: {
-                sss: payrollData.value.deductions.contributions || 0,
-                loan: payrollData.value.deductions.loan || 0,
-                cash_advance: payrollData.value.deductions.cash_advance || 0,
-                savings: payrollData.value.savings || 0
-            },
-            allowances: payrollData.value.allowances,
-            commissions: payrollData.value.commissions,
-            net_total: netPay.value,
-            returns_summary: {
-                as_repair_worker: returnsData.value.as_repair_worker,
-                as_worker: returnsData.value.as_worker,
-                totals: returnsSummary.value
-            }
-        })
-
-        // Close the modal
-        closeModal()
-
+        emit('save', buildPayoutPayload())
     } catch (error) {
         console.error('Error saving payroll data:', error)
         alert('Failed to save payroll data. Please try again.')
@@ -901,25 +838,16 @@ async function saveChanges() {
 
 function resetForm() {
     if (confirm('Are you sure you want to reset all changes?')) {
-        payrollData.value = {
-            savings: props.worker?.savings || 0,
-            gross_income: props.worker?.gross || 0,
-            hours: { inhouse: props.worker?.regular_hours || 0, assistant: props.worker?.assistant_hours || 0 },
-            rates: { 
-                inhouse: Number(props.worker?.regular_rate || props.worker?.inhouse_rate || 56.25), 
-                assistant: Number(props.worker?.assistant_rate || 75.00) 
-            },
-            deductions: { contributions: props.worker?.deductions?.sss || 245, loan: props.worker?.deductions?.loan || 0, cash_advance: props.worker?.deductions?.cash_advance || 0 },
-            allowances: { general: props.worker?.allowances?.general || 0, transport: props.worker?.allowances?.transport || 0, meal: props.worker?.allowances?.meal || 0 },
-            commissions: { bonus: props.worker?.commissions?.bonus || 0, overtime: props.worker?.commissions?.overtime || 0, holiday: props.worker?.commissions?.holiday || 0 }
-        }
+        // Rebuild from the same shape used at init (keeps paid_by_hours present,
+        // otherwise totalHourlyPay throws on the next evaluation)
+        payrollData.value = JSON.parse(JSON.stringify(initialData))
+        grossManuallyEdited.value = false
         hasUnsavedChanges.value = false
     }
 }
 
 // Add function to fetch payment history
 async function fetchPaymentHistory() {
-    console.log('\n=== Fetching Payment History ===')
     isLoadingHistory.value = true
     try {
         const { data, error } = await supabase
@@ -944,8 +872,6 @@ async function fetchPaymentHistory() {
 
         if (error) throw error
 
-        console.log('Raw confirmed payouts:', data)
-
         payrollHistory.value = data.map(payout => {
             // Get rates from rate_snapshots
             const rates = payout.rate_snapshots || {
@@ -961,26 +887,15 @@ async function fetchPaymentHistory() {
                     inhouse: payout.paid_by_hours,
                     assistant: 0
                 };
-                console.log('Legacy paid_by_hours format:', {
-                    original: payout.paid_by_hours,
-                    converted: paid
-                })
             } else {
                 // New JSONB format
                 paid = payout.paid_by_hours || { inhouse: 0, assistant: 0 };
-                console.log('JSONB paid_by_hours format:', paid)
             }
 
             const hours = {
-                inhouse: rates.inhouse ? Math.round(Number(paid.inhouse || 0) / rates.inhouse) : 0,
-                assistant: rates.assistant ? Math.round(Number(paid.assistant || 0) / rates.assistant) : 0
+                inhouse: rates.inhouse ? round2(Number(paid.inhouse || 0) / rates.inhouse) : 0,
+                assistant: rates.assistant ? round2(Number(paid.assistant || 0) / rates.assistant) : 0
             }
-
-            console.log('Calculated hours:', {
-                paid_by_hours: paid,
-                rates,
-                calculated_hours: hours
-            })
 
             return {
                 date: payout.week_start,
@@ -1003,8 +918,6 @@ async function fetchPaymentHistory() {
                 }
             }
         })
-
-        console.log('Final processed history:', payrollHistory.value)
     } catch (err) {
         console.error('Failed to fetch payment history:', err)
         payrollHistory.value = []
@@ -1050,21 +963,17 @@ function hasAdditions(payout) {
 // Add function to fetch returns data
 async function fetchReturnsData() {
     if (!props.worker?.week_start) {
-        console.log('No week start date available for returns fetch')
         return
     }
 
     try {
-        console.log('Fetching returns data for worker:', props.worker.id)
-
-        // Calculate week end date (week_start + 6 days)
+        // Calculate week end date (week_start + 6 days). created_at is a timestamp,
+        // so the query uses an EXCLUSIVE bound one day later - otherwise everything
+        // recorded after midnight on the last day would be dropped.
         const weekStart = props.worker.week_start
         const weekEndDate = new Date(weekStart)
-        weekEndDate.setDate(weekEndDate.getDate() + 6)
-        const weekEnd = weekEndDate.toISOString().split('T')[0] // Format as YYYY-MM-DD
-
-        console.log('Week range for returns:', { weekStart, weekEnd })
-        console.log('🔍 Looking for repairs by worker ID:', props.worker.id)
+        weekEndDate.setDate(weekEndDate.getDate() + 7)
+        const weekEndExclusive = weekEndDate.toISOString().split('T')[0] // Format as YYYY-MM-DD
 
         // Get returns where worker is the repair worker (earning labor costs)
         const { data: asRepairWorker, error: repairError } = await supabase
@@ -1083,10 +992,7 @@ async function fetchReturnsData() {
             `)
             .eq('repair_worker_id', props.worker.id)
             .gte('created_at', weekStart)
-            .lte('created_at', weekEnd)
-
-        console.log('📦 Raw repair data from DB:', asRepairWorker)
-        console.log('❌ Query error:', repairError)
+            .lt('created_at', weekEndExclusive)
 
         if (repairError) {
             console.error('Error fetching repair worker returns:', repairError)
@@ -1105,7 +1011,7 @@ async function fetchReturnsData() {
             `)
             .eq('worker_id', props.worker.id)
             .gte('created_at', weekStart)
-            .lte('created_at', weekEnd)
+            .lt('created_at', weekEndExclusive)
 
         if (workerError) {
             console.error('Error fetching worker returns:', workerError)
@@ -1115,8 +1021,6 @@ async function fetchReturnsData() {
             as_repair_worker: asRepairWorker || [],
             as_worker: asWorker || []
         }
-
-        console.log('Returns data loaded:', returnsData.value)
     } catch (error) {
         console.error('Error in fetchReturnsData:', error)
     }
@@ -1147,6 +1051,16 @@ async function fetchReturnsData() {
                         </div>
                     </div>
                     <div class="flex items-center gap-3">
+                        <span v-if="!isCommitted && saveState !== 'idle'" :class="[
+                            'px-3 py-1.5 rounded-lg text-xs font-medium border',
+                            saveState === 'saved'
+                                ? 'text-green-300 bg-green-500/10 border-green-500/30'
+                                : saveState === 'saving'
+                                    ? 'text-blue-300 bg-blue-500/10 border-blue-500/30'
+                                    : 'text-yellow-300 bg-yellow-500/10 border-yellow-500/30'
+                        ]">
+                            {{ saveState === 'saved' ? 'Saved ✓' : saveState === 'saving' ? 'Saving…' : 'Unsaved' }}
+                        </span>
                         <button @click="showHistoryPanel = !showHistoryPanel"
                             class="group flex items-center gap-2 px-4 py-2 text-gray-300 hover:text-white bg-gray-800/50 hover:bg-gray-700/50 rounded-xl transition-all duration-200 border border-gray-600/50 hover:border-gray-500">
                             <svg class="w-4 h-4 transition-transform group-hover:scale-110" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1341,6 +1255,7 @@ async function fetchReturnsData() {
                                 </label>
                                 <div class="relative">
                                     <input type="number" v-model.number="payrollData.gross_income"
+                                        @input="grossManuallyEdited = true"
                                         class="w-full bg-gray-700/50 border border-gray-600/50 rounded-xl px-4 py-3 text-white placeholder-gray-400 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 transition-all duration-200"
                                         placeholder="Enter gross income amount"/>
                                     <div class="absolute right-3 top-3 text-gray-400 text-sm">₱</div>
@@ -1776,7 +1691,7 @@ async function fetchReturnsData() {
                                                 <div class="text-sm text-gray-400 mb-1">In-house Hours</div>
                                                 <div class="flex justify-between items-center">
                                                     <span class="text-gray-300">{{
-                                                        Math.round(payout.paid_by_hours.inhouse / 56.25) }}
+                                                        round2(payout.paid_by_hours.inhouse / (payout.rate_snapshots?.inhouse || 56.25)) }}
                                                         hrs</span>
                                                     <span class="text-blue-400">₱{{
                                                         formatNumber(payout.paid_by_hours.inhouse) }}</span>
@@ -1787,7 +1702,7 @@ async function fetchReturnsData() {
                                                 <div class="text-sm text-gray-400 mb-1">Assistant Hours</div>
                                                 <div class="flex justify-between items-center">
                                                     <span class="text-gray-300">{{
-                                                        Math.round(payout.paid_by_hours.assistant / 75) }} hrs</span>
+                                                        round2(payout.paid_by_hours.assistant / (payout.rate_snapshots?.assistant || 75)) }} hrs</span>
                                                     <span class="text-blue-400">₱{{
                                                         formatNumber(payout.paid_by_hours.assistant) }}</span>
                                                 </div>
@@ -1996,8 +1911,12 @@ async function fetchReturnsData() {
                             class="px-6 py-2.5 text-gray-400 hover:text-white bg-gray-700/50 hover:bg-gray-600/50 rounded-xl transition-all duration-200 border border-gray-600/50 hover:border-gray-500">
                             <span class="font-medium">Cancel</span>
                         </button>
-                        <button id="saveBtn" @click="saveChanges" :disabled="isSaving"
-                            class="group relative px-8 py-2.5 bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white font-semibold rounded-xl shadow-lg hover:shadow-xl transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed overflow-hidden">
+                        <button id="saveBtn" @click="saveChanges" :disabled="isSaving" :class="[
+                            'group relative px-8 py-2.5 text-white font-semibold rounded-xl shadow-lg hover:shadow-xl transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed overflow-hidden',
+                            isCommitted
+                                ? 'bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700'
+                                : 'bg-gray-700/50 hover:bg-gray-600/50 border border-gray-600/50 hover:border-gray-500'
+                        ]">
                             <div class="absolute inset-0 bg-gradient-to-r from-white/0 via-white/20 to-white/0 translate-x-[-100%] group-hover:translate-x-[100%] transition-transform duration-1000"></div>
                             <span class="relative flex items-center gap-2">
                                 <svg v-if="!isSaving" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -2006,7 +1925,7 @@ async function fetchReturnsData() {
                                 <svg v-else class="w-4 h-4 animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
                                 </svg>
-                                {{ isSaving ? 'Saving...' : 'Save Changes' }}
+                                {{ isSaving ? 'Saving...' : (isCommitted ? 'Save & Re-open' : 'Save & Close') }}
                             </span>
                         </button>
                     </div>
