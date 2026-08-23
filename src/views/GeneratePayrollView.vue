@@ -1660,11 +1660,14 @@ async function reopenWorker(worker) {
                                         <div class="text-[13.5px] font-bold text-white">{{ f.label }}</div>
                                         <div class="text-[11px] text-white/35">{{ f.hint }}</div>
                                     </div>
-                                    <div class="min-w-[64px] text-right text-[14px] font-black"
-                                        :class="isSkipped(queueWorker, f.key) ? 'text-white/30' : 'text-[#fca5a5]'">
-                                        {{ isSkipped(queueWorker, f.key) ? 'Skipped' :
-                                            peso2(queueWorker.deductions?.[f.key]) }}
-                                    </div>
+                                    <input v-if="!isSkipped(queueWorker, f.key)" type="text" inputmode="decimal"
+                                        placeholder="0" :disabled="!!queueWorker.confirmed_at"
+                                        :value="draftValue(queueWorker.id, 'ded-' + f.key, queueWorker.deductions?.[f.key])"
+                                        @input="editField(queueWorker, 'ded-' + f.key, $event.target.value)"
+                                        @blur="clearDraft(queueWorker.id, 'ded-' + f.key)"
+                                        class="h-[44px] w-[96px] rounded-[10px] border border-[#f87171]/[0.18] bg-[#f87171]/[0.06] px-2 text-right text-[14px] font-black text-[#fca5a5] outline-none focus:border-[#f87171] focus:bg-[#f87171]/[0.12] disabled:cursor-not-allowed" />
+                                    <div v-else class="min-w-[64px] text-right text-[14px] font-black text-white/30">
+                                        Skipped</div>
                                     <button @click="toggleSkip(queueWorker, f.key)"
                                         :disabled="!!queueWorker.confirmed_at"
                                         class="min-h-[38px] rounded-[10px] border border-white/[0.12] bg-white/[0.04] px-[11px] py-[9px] text-[11.5px] font-bold text-white/60 disabled:opacity-40">

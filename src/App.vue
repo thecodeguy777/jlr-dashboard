@@ -3,7 +3,8 @@
   <div v-if="!isLoading">
     <!-- Main App Layout (when logged in) -->
     <div v-if="userStore.user"
-      class="flex flex-col h-screen bg-gradient-to-br from-gray-900 via-gray-950 to-gray-800 text-white overflow-hidden">
+      class="flex flex-col bg-gradient-to-br from-gray-900 via-gray-950 to-gray-800 text-white overflow-hidden"
+      style="height: 100vh; height: 100dvh; padding-top: env(safe-area-inset-top)">
       <!-- Main Content -->
       <main class="flex-1 overflow-y-auto pb-[calc(4rem+env(safe-area-inset-bottom))]">
         <router-view />
