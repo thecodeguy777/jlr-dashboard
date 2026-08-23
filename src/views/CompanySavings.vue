@@ -9,9 +9,15 @@
                 <p class="text-white/60 mt-2">Manage employee savings and refund processing</p>
             </div>
             <div class="flex gap-4 items-center">
-                <div class="bg-green-600/20 rounded-lg px-4 py-2 border border-green-500/30">
+                <div :class="[
+                    'rounded-lg px-4 py-2 border',
+                    totalSavings < 0 ? 'bg-red-600/20 border-red-500/30' : 'bg-green-600/20 border-green-500/30'
+                ]">
                     <span class="text-white/60 text-sm">Total Savings:</span>
-                    <span class="text-green-400 font-bold text-lg ml-2">₱{{ totalSavings.toLocaleString() }}</span>
+                    <span :class="[
+                        'font-bold text-lg ml-2',
+                        totalSavings < 0 ? 'text-red-400' : 'text-green-400'
+                    ]">₱{{ totalSavings.toLocaleString() }}</span>
                 </div>
                 <div class="bg-blue-600/20 rounded-lg px-4 py-2 border border-blue-500/30">
                     <span class="text-white/60 text-sm">Total Deposits:</span>
@@ -32,6 +38,16 @@
             </div>
         </div>
 
+        <!-- Fetch Error Banner -->
+        <div v-if="errorMsg"
+            class="bg-red-900/40 border border-red-500/40 rounded-xl p-4 mb-6 flex items-center justify-between gap-4">
+            <p class="text-sm text-red-300">{{ errorMsg }}</p>
+            <button @click="fetchEmployeesAndSavings"
+                class="text-xs font-bold text-red-200 bg-red-500/20 hover:bg-red-500/30 px-3 py-2 rounded-lg transition whitespace-nowrap">
+                Retry
+            </button>
+        </div>
+
         <!-- Filter Controls -->
         <div class="bg-white/5 backdrop-blur-sm rounded-xl p-4 mb-8 border border-white/10">
             <div class="flex flex-col sm:flex-row sm:items-center gap-4">
@@ -43,6 +59,18 @@
                     </svg>
                     <input v-model="searchQuery" type="text" placeholder="Search employees..."
                         class="pl-10 pr-4 py-2 bg-white/10 text-white rounded-lg border border-white/20 placeholder-white/40 focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent transition-all w-full" />
+                </div>
+
+                <!-- Year Selector (savings are a per-calendar-year scheme) -->
+                <div class="flex gap-2">
+                    <button v-for="year in availableYears" :key="year" @click="selectedYear = year" :class="[
+                        'px-4 py-2 rounded-lg text-sm font-medium transition-all',
+                        selectedYear === year
+                            ? 'bg-green-600 text-white shadow-lg'
+                            : 'bg-white/10 text-white/70 hover:bg-white/20 hover:text-white'
+                    ]">
+                        {{ year }}
+                    </button>
                 </div>
 
                 <div class="flex gap-2">
@@ -89,16 +117,18 @@
                             'text-xs px-2 py-1 rounded-full font-medium',
                             employee.totalSavings > 0
                                 ? 'bg-green-500/20 text-green-300'
-                                : 'bg-gray-500/20 text-gray-300'
+                                : employee.totalSavings < 0
+                                    ? 'bg-red-500/20 text-red-300'
+                                    : 'bg-gray-500/20 text-gray-300'
                         ]">
-                            {{ employee.totalSavings > 0 ? `₱${employee.totalSavings.toLocaleString()}` : 'No Savings'
+                            {{ employee.totalSavings !== 0 ? `₱${employee.totalSavings.toLocaleString()}` : 'No Savings'
                             }}
                         </span>
                     </div>
                 </div>
 
                 <!-- Tab Buttons -->
-                <div v-if="employee.totalSavings > 0" class="flex gap-2 mb-4">
+                <div v-if="employee.totalSavings !== 0" class="flex gap-2 mb-4">
                     <button @click.stop="setCardTab(employee.id, 'savings')"
                         :class="[
                             'flex-1 py-2 px-3 text-xs font-medium rounded-lg transition-all',
@@ -129,13 +159,23 @@
                 </div>
 
                 <!-- SAVINGS TAB -->
-                <div v-if="employee.totalSavings > 0 && getCardTab(employee.id) === 'savings'" class="space-y-3">
+                <div v-if="employee.totalSavings !== 0 && getCardTab(employee.id) === 'savings'" class="space-y-3">
                     <!-- Total Balance Hero -->
-                    <div
-                        class="bg-gradient-to-r from-green-600/20 to-emerald-600/20 rounded-lg p-4 border border-green-500/30">
+                    <div :class="[
+                        'bg-gradient-to-r rounded-lg p-4 border',
+                        employee.totalSavings < 0
+                            ? 'from-red-600/20 to-rose-600/20 border-red-500/30'
+                            : 'from-green-600/20 to-emerald-600/20 border-green-500/30'
+                    ]">
                         <div class="text-center">
-                            <p class="text-green-300 text-sm font-medium mb-1">Current Balance</p>
-                            <p class="text-white text-2xl font-bold">₱{{ employee.totalSavings.toLocaleString() }}</p>
+                            <p :class="[
+                                'text-sm font-medium mb-1',
+                                employee.totalSavings < 0 ? 'text-red-300' : 'text-green-300'
+                            ]">Current Balance</p>
+                            <p :class="[
+                                'text-2xl font-bold',
+                                employee.totalSavings < 0 ? 'text-red-400' : 'text-white'
+                            ]">₱{{ employee.totalSavings.toLocaleString() }}</p>
                         </div>
                     </div>
 
@@ -200,7 +240,7 @@
                 </div>
 
                 <!-- INTEREST 2% TAB -->
-                <div v-if="employee.totalSavings > 0 && getCardTab(employee.id) === 'interest2'" class="space-y-3">
+                <div v-if="employee.totalSavings !== 0 && getCardTab(employee.id) === 'interest2'" class="space-y-3">
                     <!-- Interest Summary -->
                     <div class="bg-gradient-to-r from-yellow-600/20 to-amber-600/20 rounded-lg p-4 border border-yellow-500/30">
                         <div class="text-center">
@@ -252,7 +292,7 @@
                 </div>
 
                 <!-- INTEREST 4% TAB -->
-                <div v-if="employee.totalSavings > 0 && getCardTab(employee.id) === 'interest4'" class="space-y-3">
+                <div v-if="employee.totalSavings !== 0 && getCardTab(employee.id) === 'interest4'" class="space-y-3">
                     <!-- Interest Summary -->
                     <div class="bg-gradient-to-r from-amber-600/20 to-orange-600/20 rounded-lg p-4 border border-amber-500/30">
                         <div class="text-center">
@@ -305,7 +345,7 @@
 
                 <!-- No Savings State -->
                 <div v-if="employee.totalSavings === 0" class="text-center py-4">
-                    <div class="text-white/40 text-sm mb-2">No savings yet</div>
+                    <div class="text-white/40 text-sm mb-2">No savings in {{ selectedYear }}</div>
                     <div class="text-green-400 text-xs group-hover:text-green-300 transition-colors">
                         Savings will appear after payroll deductions
                     </div>
@@ -320,7 +360,7 @@
                                 d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1">
                             </path>
                         </svg>
-                        {{ employee.totalSavings > 0 ? 'Manage savings' : 'Add savings' }}
+                        {{ employee.totalSavings !== 0 ? 'Manage savings' : 'Add savings' }}
                     </div>
                 </div>
             </div>
@@ -335,7 +375,10 @@
                     <div>
                         <h2 class="text-xl font-bold text-white">Manage Savings</h2>
                         <p class="text-white/60 text-sm mt-1">{{ selectedEmployee?.name }}</p>
-                        <p class="text-green-400 text-sm font-medium">Current Balance: ₱{{
+                        <p :class="[
+                            'text-sm font-medium',
+                            selectedEmployee?.totalSavings < 0 ? 'text-red-400' : 'text-green-400'
+                        ]">{{ selectedYear }} Balance: ₱{{
                             selectedEmployee?.totalSavings.toLocaleString() }}</p>
                     </div>
                     <button @click="closeRefundModal" class="text-white/60 hover:text-white transition-colors">
@@ -419,7 +462,7 @@
                             <label class="block text-sm font-medium text-white/70 mb-2">Savings Date</label>
                             <input v-model="refundForm.date" type="date"
                                 class="px-4 py-3 bg-white/10 text-white rounded-lg border border-white/20 focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent transition-all w-full"
-                                :max="new Date().toISOString().split('T')[0]" />
+                                :max="maxEntryDate" />
                             <p class="text-white/40 text-xs mt-2">Select the Saturday this savings is for</p>
                         </div>
 
@@ -430,8 +473,8 @@
                             <div class="space-y-2 text-sm">
                                 <div class="flex justify-between">
                                     <span class="text-white/60">Current Balance:</span>
-                                    <span class="text-green-400">₱{{ selectedEmployee?.totalSavings.toLocaleString()
-                                    }}</span>
+                                    <span :class="selectedEmployee?.totalSavings < 0 ? 'text-red-400' : 'text-green-400'">₱{{
+                                        selectedEmployee?.totalSavings.toLocaleString() }}</span>
                                 </div>
                                 <div class="flex justify-between">
                                     <span class="text-white/60">Addition Amount:</span>
@@ -472,7 +515,7 @@
                             <label class="block text-sm font-medium text-white/70 mb-2">Refund Date</label>
                             <input v-model="refundForm.date" type="date"
                                 class="px-4 py-3 bg-white/10 text-white rounded-lg border border-white/20 focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-transparent transition-all w-full"
-                                :max="new Date().toISOString().split('T')[0]" />
+                                :max="maxEntryDate" />
                             <p class="text-white/40 text-xs mt-2">Select the date when this refund occurred (for past refunds)</p>
                         </div>
 
@@ -507,8 +550,8 @@
                             <div class="space-y-2 text-sm">
                                 <div class="flex justify-between">
                                     <span class="text-white/60">Current Balance:</span>
-                                    <span class="text-green-400">₱{{ selectedEmployee?.totalSavings.toLocaleString()
-                                    }}</span>
+                                    <span :class="selectedEmployee?.totalSavings < 0 ? 'text-red-400' : 'text-green-400'">₱{{
+                                        selectedEmployee?.totalSavings.toLocaleString() }}</span>
                                 </div>
                                 <div class="flex justify-between">
                                     <span class="text-white/60">Refund Amount:</span>
@@ -552,21 +595,22 @@
                         class="flex-1 px-4 py-3 bg-white/10 text-white rounded-lg hover:bg-white/20 transition-colors font-medium">
                         Cancel
                     </button>
-                    <button v-if="modalMode === 'add'" @click="addSavings" :disabled="!canAddSavings" :class="[
-                        'flex-1 px-4 py-3 rounded-lg font-medium transition-all',
-                        canAddSavings
-                            ? 'bg-green-600 text-white hover:bg-green-700 shadow-lg'
-                            : 'bg-white/10 text-white/40 cursor-not-allowed'
-                    ]">
-                        Add Savings
+                    <button v-if="modalMode === 'add'" @click="addSavings"
+                        :disabled="!canAddSavings || isSubmitting" :class="[
+                            'flex-1 px-4 py-3 rounded-lg font-medium transition-all',
+                            canAddSavings && !isSubmitting
+                                ? 'bg-green-600 text-white hover:bg-green-700 shadow-lg'
+                                : 'bg-white/10 text-white/40 cursor-not-allowed'
+                        ]">
+                        {{ isSubmitting ? 'Saving…' : 'Add Savings' }}
                     </button>
-                    <button v-else @click="processRefund" :disabled="!canProcessRefund" :class="[
+                    <button v-else @click="processRefund" :disabled="!canProcessRefund || isSubmitting" :class="[
                         'flex-1 px-4 py-3 rounded-lg font-medium transition-all',
-                        canProcessRefund
+                        canProcessRefund && !isSubmitting
                             ? 'bg-orange-600 text-white hover:bg-orange-700 shadow-lg'
                             : 'bg-white/10 text-white/40 cursor-not-allowed'
                     ]">
-                        Process Refund
+                        {{ isSubmitting ? 'Saving…' : 'Process Refund' }}
                     </button>
                 </div>
             </div>
@@ -580,7 +624,7 @@
                 <div class="flex justify-between items-center p-6 border-b border-white/10 shrink-0">
                     <div>
                         <h2 class="text-xl font-bold text-white">Transaction History</h2>
-                        <p class="text-white/60 text-sm mt-1">{{ transactionsEmployee?.name }}</p>
+                        <p class="text-white/60 text-sm mt-1">{{ transactionsEmployee?.name }} • {{ selectedYear }}</p>
                     </div>
                     <button @click="closeTransactionsModal" class="text-white/60 hover:text-white transition-colors">
                         <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -592,9 +636,20 @@
 
                 <!-- Summary Stats -->
                 <div class="grid grid-cols-3 gap-4 p-6 border-b border-white/10 shrink-0">
-                    <div class="bg-green-600/20 rounded-lg p-3 border border-green-500/30 text-center">
-                        <p class="text-green-300 text-xs font-medium mb-1">Current Balance</p>
-                        <p class="text-white text-lg font-bold">₱{{ transactionsEmployee?.totalSavings?.toLocaleString() || 0 }}</p>
+                    <div :class="[
+                        'rounded-lg p-3 border text-center',
+                        transactionsEmployee?.totalSavings < 0
+                            ? 'bg-red-600/20 border-red-500/30'
+                            : 'bg-green-600/20 border-green-500/30'
+                    ]">
+                        <p :class="[
+                            'text-xs font-medium mb-1',
+                            transactionsEmployee?.totalSavings < 0 ? 'text-red-300' : 'text-green-300'
+                        ]">Current Balance</p>
+                        <p :class="[
+                            'text-lg font-bold',
+                            transactionsEmployee?.totalSavings < 0 ? 'text-red-400' : 'text-white'
+                        ]">₱{{ transactionsEmployee?.totalSavings?.toLocaleString() || 0 }}</p>
                     </div>
                     <div class="bg-blue-600/20 rounded-lg p-3 border border-blue-500/30 text-center">
                         <p class="text-blue-300 text-xs font-medium mb-1">Total Deposits</p>
@@ -649,7 +704,7 @@
 
                         <!-- Empty State -->
                         <div v-if="!sortedTransactions.length" class="text-center py-12">
-                            <div class="text-white/40 text-sm">No transactions found</div>
+                            <div class="text-white/40 text-sm">No transactions found for {{ selectedYear }}</div>
                         </div>
                     </div>
                 </div>
@@ -685,6 +740,13 @@
 
                 <!-- Modal Body -->
                 <div class="p-6 space-y-5">
+                    <!-- Payroll-sourced Warning -->
+                    <div v-if="editingTransaction?.type === 'auto'"
+                        class="bg-amber-500/10 border border-amber-500/30 rounded-lg p-3 text-amber-300 text-xs">
+                        This entry came from payroll — re-committing that week's payroll will overwrite manual changes
+                        here.
+                    </div>
+
                     <!-- Transaction Type (Read-only) -->
                     <div>
                         <label class="block text-sm font-medium text-white/70 mb-2">Transaction Type</label>
@@ -738,8 +800,12 @@
 
                 <!-- Modal Footer -->
                 <div class="flex gap-3 p-6 border-t border-white/10">
-                    <button @click="deleteTransaction"
-                        class="px-4 py-3 bg-red-600/20 text-red-400 rounded-lg hover:bg-red-600/30 transition-colors font-medium border border-red-500/30">
+                    <button @click="deleteTransaction" :disabled="isSubmitting" :class="[
+                        'px-4 py-3 rounded-lg transition-colors font-medium border',
+                        isSubmitting
+                            ? 'bg-white/10 text-white/40 border-white/10 cursor-not-allowed'
+                            : 'bg-red-600/20 text-red-400 hover:bg-red-600/30 border-red-500/30'
+                    ]">
                         Delete
                     </button>
                     <div class="flex-1"></div>
@@ -747,9 +813,13 @@
                         class="px-4 py-3 bg-white/10 text-white rounded-lg hover:bg-white/20 transition-colors font-medium">
                         Cancel
                     </button>
-                    <button @click="saveTransaction"
-                        class="px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium">
-                        Save
+                    <button @click="saveTransaction" :disabled="isSubmitting" :class="[
+                        'px-6 py-3 rounded-lg transition-colors font-medium',
+                        isSubmitting
+                            ? 'bg-white/10 text-white/40 cursor-not-allowed'
+                            : 'bg-blue-600 text-white hover:bg-blue-700'
+                    ]">
+                        {{ isSubmitting ? 'Saving…' : 'Save' }}
                     </button>
                 </div>
             </div>
@@ -759,6 +829,7 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import { format } from 'date-fns'
 import { supabase } from '@/lib/supabase'
 
 // State
@@ -767,6 +838,15 @@ const activeFilter = ref('all')
 const showRefundModal = ref(false)
 const selectedEmployee = ref(null)
 const modalMode = ref('add') // 'add' or 'refund'
+
+// Savings are a per-calendar-year scheme: 2025's pot is 2025's, 2026's is 2026's.
+// Everything on this page is scoped to the selected year.
+const currentYear = parseInt(format(new Date(), 'yyyy'))
+const selectedYear = ref(currentYear)
+
+// Fetch error banner + write guard
+const errorMsg = ref(null)
+const isSubmitting = ref(false)
 
 // Transactions modal state
 const showTransactionsModal = ref(false)
@@ -784,12 +864,27 @@ const editForm = ref({
     remarks: ''
 })
 
+// Default entry date: today, unless we're browsing a past/other year - then the
+// entry belongs in that year's pot, so default to that year's last day.
+function defaultEntryDate() {
+    return selectedYear.value === currentYear
+        ? format(new Date(), 'yyyy-MM-dd')
+        : `${selectedYear.value}-12-31`
+}
+
+// Upper bound for the date pickers - never earlier than the default entry date
+const maxEntryDate = computed(() => {
+    const today = format(new Date(), 'yyyy-MM-dd')
+    const yearEnd = `${selectedYear.value}-12-31`
+    return yearEnd > today ? yearEnd : today
+})
+
 // Refund form
 const refundForm = ref({
     amount: '',
     reason: '',
     notes: '',
-    date: new Date().toISOString().split('T')[0] // Default to today
+    date: defaultEntryDate()
 })
 
 // Card tab state (tracks which tab is active per employee)
@@ -803,10 +898,16 @@ function setCardTab(employeeId, tab) {
     cardTabs.value[employeeId] = tab
 }
 
+// Only the selected year's transactions - the scheme does not carry across years
+function yearTx(employee) {
+    const year = String(selectedYear.value)
+    return (employee?.savingsTransactions || []).filter(t => t.week_start?.slice(0, 4) === year)
+}
+
 // Interest calculation: configurable rate per bimonthly period held
 // Refunds are deducted from highest interest period first (Jan/Feb)
 function calculateEmployeeInterest(employee, ratePerPeriod = 0.02) {
-    const transactions = employee.savingsTransactions || []
+    const transactions = yearTx(employee)
 
     // Group by bimonthly period (highest interest first)
     const periods = [
@@ -877,11 +978,23 @@ const addReasons = ['Manual Adjustment', 'Missed Deduction', 'Bonus', 'Correctio
 const employees = ref([])
 const loading = ref(true)
 
-// Computed properties for employees with processed savings data
+// Years that have savings activity, newest first (current year always offered)
+const availableYears = computed(() => {
+    const years = new Set([currentYear])
+    employees.value.forEach(employee => {
+        employee.savingsTransactions?.forEach(t => {
+            if (t.week_start) years.add(parseInt(t.week_start.slice(0, 4)))
+        })
+    })
+    return Array.from(years).sort((a, b) => b - a)
+})
+
+// Computed properties for employees with processed savings data (selected year only)
 const processedEmployees = computed(() => {
     return employees.value.map(employee => {
-        const deposits = employee.savingsTransactions?.filter(t => t.amount > 0) || []
-        const refunds = employee.savingsTransactions?.filter(t => t.amount < 0) || []
+        const transactions = yearTx(employee)
+        const deposits = transactions.filter(t => t.amount > 0)
+        const refunds = transactions.filter(t => t.amount < 0)
 
         const totalDeposits = deposits.reduce((sum, t) => sum + t.amount, 0)
         const totalRefunds = refunds.reduce((sum, t) => sum + t.amount, 0)
@@ -889,10 +1002,10 @@ const processedEmployees = computed(() => {
 
         return {
             ...employee,
-            totalSavings: Math.max(0, totalSavings), // Ensure non-negative
+            totalSavings: totalSavings, // May be negative if over-refunded - shown in red
             totalDeposits: totalDeposits,
             totalRefunds: totalRefunds,
-            recentTransactions: (employee.savingsTransactions || [])
+            recentTransactions: [...transactions]
                 .sort((a, b) => new Date(b.week_start) - new Date(a.week_start))
                 .slice(0, 5)
         }
@@ -952,10 +1065,10 @@ const canAddSavings = computed(() => {
         amount >= 50 // Minimum amount
 })
 
-// Sorted transactions for modal (newest first)
+// Sorted transactions for modal (selected year, newest first)
 const sortedTransactions = computed(() => {
-    if (!transactionsEmployee.value?.savingsTransactions) return []
-    return [...transactionsEmployee.value.savingsTransactions]
+    if (!transactionsEmployee.value) return []
+    return yearTx(transactionsEmployee.value)
         .sort((a, b) => new Date(b.week_start) - new Date(a.week_start))
 })
 
@@ -975,7 +1088,7 @@ function getTransactionDate(transaction) {
     if (transaction.type === 'auto') {
         const date = new Date(transaction.week_start + 'T00:00:00')
         date.setDate(date.getDate() + 7)
-        return date.toISOString().split('T')[0]
+        return format(date, 'yyyy-MM-dd')
     }
     // For manual transactions and refunds, use week_start (which is the actual transaction date)
     return transaction.week_start
@@ -1000,7 +1113,7 @@ function openRefundModal(employee) {
         amount: '',
         reason: '',
         notes: '',
-        date: new Date().toISOString().split('T')[0]
+        date: defaultEntryDate()
     }
 }
 
@@ -1039,7 +1152,9 @@ function closeEditTransactionModal() {
 
 async function saveTransaction() {
     if (!editForm.value.id) return
+    if (isSubmitting.value) return
 
+    isSubmitting.value = true
     try {
         // Determine sign based on type
         let finalAmount = parseFloat(editForm.value.absoluteAmount)
@@ -1082,15 +1197,19 @@ async function saveTransaction() {
     } catch (error) {
         console.error('Error saving transaction:', error)
         alert('Error saving transaction. Please try again.')
+    } finally {
+        isSubmitting.value = false
     }
 }
 
 async function deleteTransaction() {
     if (!editForm.value.id) return
+    if (isSubmitting.value) return
 
     const confirmed = confirm('Are you sure you want to delete this transaction? This cannot be undone.')
     if (!confirmed) return
 
+    isSubmitting.value = true
     try {
         const { error } = await supabase
             .from('savings')
@@ -1120,18 +1239,20 @@ async function deleteTransaction() {
     } catch (error) {
         console.error('Error deleting transaction:', error)
         alert('Error deleting transaction. Please try again.')
+    } finally {
+        isSubmitting.value = false
     }
 }
 
 async function addSavings() {
     if (!canAddSavings.value) return
+    if (isSubmitting.value) return
 
+    isSubmitting.value = true
     try {
         const addAmount = parseFloat(refundForm.value.amount)
-        // Use selected date from form, fallback to today
-        const savingsDate = refundForm.value.date || new Date().toISOString().split('T')[0]
-
-        console.log('🔍 Adding savings for date:', savingsDate)
+        // Use selected date from form, fallback to the selected year's default
+        const savingsDate = refundForm.value.date || defaultEntryDate()
 
         // Check if there's already a manual entry for this date
         const { data: existingManual, error: checkError } = await supabase
@@ -1166,7 +1287,6 @@ async function addSavings() {
 
             data = result.data
             error = result.error
-            console.log('✅ Updated existing manual entry')
         } else {
             // Insert new manual entry
             const result = await supabase
@@ -1182,7 +1302,6 @@ async function addSavings() {
 
             data = result.data
             error = result.error
-            console.log('✅ Upserted manual entry')
         }
 
         if (error) {
@@ -1190,8 +1309,6 @@ async function addSavings() {
             alert('Error adding savings. Please try again.')
             return
         }
-
-        console.log('✅ Savings processed successfully:', data[0])
 
         alert(`₱${addAmount.toLocaleString()} added to savings successfully!`)
         closeRefundModal()
@@ -1202,17 +1319,19 @@ async function addSavings() {
     } catch (error) {
         console.error('Error adding savings:', error)
         alert('Error adding savings. Please try again.')
+    } finally {
+        isSubmitting.value = false
     }
 }
 
 async function processRefund() {
     if (!canProcessRefund.value) return
+    if (isSubmitting.value) return
 
+    isSubmitting.value = true
     try {
         const refundAmount = parseFloat(refundForm.value.amount)
         const refundDate = refundForm.value.date // Use selected date instead of today
-
-        console.log('🔍 Processing refund for date:', refundDate)
 
         // Check if there's already a refund entry for this date
         const { data: existingRefund, error: checkError } = await supabase
@@ -1247,7 +1366,6 @@ async function processRefund() {
 
             data = result.data
             error = result.error
-            console.log('✅ Updated existing refund entry')
         } else {
             // Create new refund entry
             const result = await supabase
@@ -1263,7 +1381,6 @@ async function processRefund() {
 
             data = result.data
             error = result.error
-            console.log('✅ Created new refund entry')
         }
 
         if (error) {
@@ -1271,8 +1388,6 @@ async function processRefund() {
             alert('Error processing refund. Please try again.')
             return
         }
-
-        console.log('✅ Refund processed successfully:', data[0])
 
         alert(`Refund of ₱${refundAmount.toLocaleString()} processed successfully!`)
         closeRefundModal()
@@ -1283,7 +1398,38 @@ async function processRefund() {
     } catch (error) {
         console.error('Error processing refund:', error)
         alert('Error processing refund. Please try again.')
+    } finally {
+        isSubmitting.value = false
     }
+}
+
+// Supabase caps every request at 1000 rows - page through anything unbounded.
+// `week_start` is non-unique, so `id` is the tiebreaker that keeps rows from
+// shuffling between pages (which would duplicate or skip them silently).
+const PAGE_SIZE = 1000
+
+async function fetchAllPages(table, columns) {
+    let allData = []
+    let from = 0
+
+    while (true) {
+        const { data, error } = await supabase
+            .from(table)
+            .select(columns)
+            .order('week_start', { ascending: false })
+            .order('id', { ascending: true })
+            .range(from, from + PAGE_SIZE - 1)
+
+        if (error) return { data: null, error }
+
+        if (!data || data.length === 0) break
+
+        allData = allData.concat(data)
+        if (data.length < PAGE_SIZE) break
+        from += PAGE_SIZE
+    }
+
+    return { data: allData, error: null }
 }
 
 // Data fetching functions
@@ -1291,32 +1437,30 @@ async function fetchEmployeesAndSavings() {
     try {
         loading.value = true
 
-        // Fetch all workers
+        // Fetch all active workers
         const { data: workers, error: workersError } = await supabase
             .from('workers')
             .select('id, name')
+            .eq('is_active', true)
             .order('name')
 
         if (workersError) {
             console.error('Error fetching workers:', workersError)
+            errorMsg.value = 'Failed to load employees — the savings shown may be incomplete.'
             return
         }
 
         // Fetch all savings transactions
-        const { data: savings, error: savingsError } = await supabase
-            .from('savings')
-            .select('*')
-            .order('week_start', { ascending: false })
+        const { data: savings, error: savingsError } = await fetchAllPages('savings', '*')
 
         if (savingsError) {
             console.error('Error fetching savings:', savingsError)
+            errorMsg.value = 'Failed to load savings — the balances shown may be incomplete.'
             return
         }
 
         // Fetch payout data to get confirmed_at dates for auto transactions
-        const { data: payouts, error: payoutsError } = await supabase
-            .from('payouts')
-            .select('employee_id, week_start, confirmed_at')
+        const { data: payouts, error: payoutsError } = await fetchAllPages('payouts', 'id, employee_id, week_start, confirmed_at')
 
         if (payoutsError) {
             console.error('Error fetching payouts:', payoutsError)
@@ -1336,8 +1480,6 @@ async function fetchEmployeesAndSavings() {
             payouts: payoutMap[`${saving.worker_id}_${saving.week_start}`] || null
         }))
 
-        console.log('📊 Enhanced savings data:', enhancedSavings?.slice(0, 5)) // Log first 5 for debugging
-
         // Group enhanced savings by worker
         const savingsByWorker = {}
         enhancedSavings?.forEach(saving => {
@@ -1354,8 +1496,11 @@ async function fetchEmployeesAndSavings() {
             savingsTransactions: savingsByWorker[worker.id] || []
         })) || []
 
+        errorMsg.value = null
+
     } catch (error) {
         console.error('Error fetching data:', error)
+        errorMsg.value = 'Failed to load savings data — the balances shown may be incomplete.'
     } finally {
         loading.value = false
     }
@@ -1363,10 +1508,10 @@ async function fetchEmployeesAndSavings() {
 
 // PDF Download Function
 function downloadPDF() {
-    // Get all unique months from savings data (both deposits AND refunds)
+    // Get all unique months from the selected year's savings data (deposits AND refunds)
     const allMonths = new Set()
     processedEmployees.value.forEach(emp => {
-        emp.savingsTransactions?.forEach(t => {
+        yearTx(emp).forEach(t => {
             const date = new Date(t.week_start + 'T00:00:00')
             const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
             allMonths.add(monthKey)
@@ -1395,11 +1540,12 @@ function downloadPDF() {
     const employeeRows = employeesWithSavings.map(emp => {
         let empDepositTotal = 0
         let empRefundTotal = 0
+        const empTransactions = yearTx(emp)
 
         const monthValues = sortedMonths.map((monthKey, idx) => {
             // Sum deposits for this month
-            const depositSum = emp.savingsTransactions
-                ?.filter(t => {
+            const depositSum = empTransactions
+                .filter(t => {
                     if (t.amount <= 0) return false
                     const date = new Date(t.week_start + 'T00:00:00')
                     const tMonthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
@@ -1408,8 +1554,8 @@ function downloadPDF() {
                 .reduce((sum, t) => sum + t.amount, 0) || 0
 
             // Sum refunds for this month (negative amounts)
-            const refundSum = emp.savingsTransactions
-                ?.filter(t => {
+            const refundSum = empTransactions
+                .filter(t => {
                     if (t.amount >= 0) return false
                     const date = new Date(t.week_start + 'T00:00:00')
                     const tMonthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
@@ -1443,7 +1589,7 @@ function downloadPDF() {
     <html>
     <head>
         <meta charset="utf-8">
-        <title>Company Savings Report</title>
+        <title>${selectedYear.value} Company Savings Report</title>
         <style>
             @page { size: A4 landscape; margin: 0.5in; }
             * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -1492,7 +1638,7 @@ function downloadPDF() {
     <body>
         <div class="header">
             <div class="company-name">💰 RenewCo Company Savings</div>
-            <div class="document-title">Employee Savings Report</div>
+            <div class="document-title">${selectedYear.value} Employee Savings Report</div>
             <div class="document-date">Generated: ${generatedDate}</div>
         </div>
 
@@ -1548,7 +1694,7 @@ function downloadPDF() {
         </table>
 
         <div class="footer">
-            <p><strong>RenewCo</strong> | Company Savings Report | Generated: ${new Date().toLocaleString()}</p>
+            <p><strong>RenewCo</strong> | ${selectedYear.value} Company Savings Report | Generated: ${new Date().toLocaleString()}</p>
         </div>
 
         <div class="no-print">
@@ -1573,12 +1719,12 @@ function downloadPDF() {
 
 // Individual Employee Ledger PDF Download
 function downloadEmployeeLedger(employee) {
-    // Get all transactions sorted by date (oldest first for ledger)
-    const transactions = [...(employee.savingsTransactions || [])]
+    // Get the selected year's transactions sorted by date (oldest first for ledger)
+    const transactions = yearTx(employee)
         .sort((a, b) => new Date(a.week_start) - new Date(b.week_start))
 
     if (transactions.length === 0) {
-        alert('No transactions to generate ledger for.')
+        alert(`No ${selectedYear.value} transactions to generate ledger for.`)
         return
     }
 
@@ -1675,7 +1821,7 @@ function downloadEmployeeLedger(employee) {
     <html>
     <head>
         <meta charset="utf-8">
-        <title>Savings Ledger - ${employee.name}</title>
+        <title>${selectedYear.value} Savings Ledger - ${employee.name}</title>
         <style>
             @page { size: A4 portrait; margin: 0.5in; }
             * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -1730,7 +1876,7 @@ function downloadEmployeeLedger(employee) {
     <body>
         <div class="header">
             <div class="company-name">💰 RenewCo Savings Ledger</div>
-            <div class="document-title">Transaction History</div>
+            <div class="document-title">${selectedYear.value} Transaction History</div>
             <div class="employee-name">${employee.name}</div>
             <div class="document-date">Generated: ${generatedDate}</div>
         </div>
@@ -1760,7 +1906,7 @@ function downloadEmployeeLedger(employee) {
         </div>
 
         <div class="footer">
-            <p><strong>RenewCo</strong> | Savings Ledger for ${employee.name} | ${transactions.length} transaction${transactions.length !== 1 ? 's' : ''} | Generated: ${new Date().toLocaleString()}</p>
+            <p><strong>RenewCo</strong> | ${selectedYear.value} Savings Ledger for ${employee.name} | ${transactions.length} transaction${transactions.length !== 1 ? 's' : ''} | Generated: ${new Date().toLocaleString()}</p>
         </div>
 
         <div class="no-print">
@@ -1784,7 +1930,6 @@ function downloadEmployeeLedger(employee) {
 }
 
 onMounted(() => {
-    console.log('Company Savings page loaded')
     fetchEmployeesAndSavings()
 })
 </script>
