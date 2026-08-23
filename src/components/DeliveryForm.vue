@@ -5,6 +5,7 @@ import { supabase } from '../lib/supabase'
 const props = defineProps({
   deliveryDate: String,
   editMode: Boolean,
+  isSubmitting: Boolean,
   formData: Object,
 })
 
@@ -153,8 +154,8 @@ onMounted(fetchOptions)
 
           <!-- Worker or Subcontractor -->
           <div v-if="formData.source === 'inhouse'">
-            <label class="block text-sm font-medium text-gray-300">Worker</label>
-            <select v-model="formData.worker_id"
+            <label for="worker_id" class="block text-sm font-medium text-gray-300">Worker</label>
+            <select id="worker_id" v-model="formData.worker_id"
               class="w-full p-2 rounded bg-gray-700 text-white border border-gray-600">
               <option value="" disabled>Select worker</option>
               <option v-for="w in workers" :key="w.id" :value="w.id">{{ w.name }}</option>
@@ -162,8 +163,8 @@ onMounted(fetchOptions)
           </div>
 
           <div v-if="formData.source === 'subcon'">
-            <label class="block text-sm font-medium text-gray-300">Subcontractor</label>
-            <select v-model="formData.subcon_id"
+            <label for="subcon_id" class="block text-sm font-medium text-gray-300">Subcontractor</label>
+            <select id="subcon_id" v-model="formData.subcon_id"
               class="w-full p-2 rounded bg-gray-700 text-white border border-gray-600">
               <option value="" disabled>Select subcontractor</option>
               <option v-for="s in subcontractors" :key="s.id" :value="s.id">{{ s.name }}</option>
@@ -172,8 +173,8 @@ onMounted(fetchOptions)
 
           <!-- Product -->
           <div>
-            <label class="block text-sm font-medium text-gray-300">Product</label>
-            <select v-model="formData.product_id"
+            <label for="product_id" class="block text-sm font-medium text-gray-300">Product</label>
+            <select id="product_id" v-model="formData.product_id"
               class="w-full p-2 rounded bg-gray-700 text-white border border-gray-600">
               <option value="" disabled>Select product</option>
               <optgroup v-for="(products, category) in productsByCategory" :key="category" :label="category">
@@ -186,8 +187,8 @@ onMounted(fetchOptions)
 
           <!-- Quantity -->
           <div>
-            <label class="block text-sm font-medium text-gray-300">Quantity</label>
-            <input type="number" v-model.number="formData.quantity" min="1"
+            <label for="quantity" class="block text-sm font-medium text-gray-300">Quantity</label>
+            <input id="quantity" type="number" inputmode="numeric" v-model.number="formData.quantity" min="1"
               class="w-full p-2 rounded bg-gray-700 text-white border border-gray-600" />
           </div>
 
@@ -200,29 +201,30 @@ onMounted(fetchOptions)
 
           <!-- Dates -->
           <div v-if="formData.source === 'inhouse'">
-            <label class="block text-sm font-medium text-gray-300">Delivery Date</label>
-            <input type="date" v-model="formData.delivery_date"
+            <label for="delivery_date" class="block text-sm font-medium text-gray-300">Delivery Date</label>
+            <input id="delivery_date" type="date" v-model="formData.delivery_date"
               class="w-full p-2 rounded bg-gray-700 text-white border border-gray-600" />
           </div>
 
           <div v-else>
-            <label class="block text-sm font-medium text-gray-300 mt-2">Delivery Date</label>
-            <input type="date" v-model="formData.delivery_date"
+            <label for="delivery_date_subcon" class="block text-sm font-medium text-gray-300 mt-2">Delivery Date</label>
+            <input id="delivery_date_subcon" type="date" v-model="formData.delivery_date"
               class="w-full p-2 rounded bg-gray-700 text-white border border-gray-600"
               :max="new Date().toISOString().split('T')[0]" />
           </div>
 
           <!-- Notes -->
           <div>
-            <label class="block text-sm font-medium text-gray-300">Notes</label>
-            <textarea v-model="formData.notes"
+            <label for="notes" class="block text-sm font-medium text-gray-300">Notes</label>
+            <textarea id="notes" v-model="formData.notes"
               class="w-full p-2 rounded bg-gray-700 text-white border border-gray-600 resize-none" rows="3"></textarea>
           </div>
 
           <!-- Buttons -->
           <div class="flex gap-2">
-            <button type="submit" class="flex-1 py-2 bg-green-600 text-white rounded-md hover:bg-green-700">
-              {{ editMode ? 'Update Delivery' : 'Log Delivery' }}
+            <button type="submit" :disabled="isSubmitting"
+              class="flex-1 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-green-600">
+              {{ isSubmitting ? 'Saving…' : (editMode ? 'Update Delivery' : 'Log Delivery') }}
             </button>
             <button type="button" @click="emit('cancel-edit')"
               class="flex-1 py-2 bg-red-600 text-white rounded-md hover:bg-red-700">

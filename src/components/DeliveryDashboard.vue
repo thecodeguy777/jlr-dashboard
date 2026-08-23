@@ -1,8 +1,8 @@
 <script setup>
-import { ref, watch, computed, onMounted, nextTick } from 'vue'
+import { ref, watch, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { supabase } from '../lib/supabase'
-import { useDeliveries } from '../composables/useDeliveries'
+import { localToday, weekRange } from '../lib/dateRanges'
 import DeliveryForm from './DeliveryForm.vue'
 import DeliveryCard from './DeliveryCard.vue'
 import SummaryCard from './SummaryCard.vue'
@@ -14,82 +14,76 @@ const route = useRoute()
 
 // States
 const showForm = ref(false)
-const isEditing = ref(false)
-const editingId = ref(null)
+const isSubmitting = ref(false)
+const isLoading = ref(false)
+const errorMsg = ref('')
 const deliveryTypeFilter = ref('all')
-const deliveryDate = ref(getCurrentDate())
 
 // Date & Week
-const selectedSaturday = ref(getNextSaturday(new Date()))
-const selectedSaturdayString = computed({
-  get: () => selectedSaturday.value.toISOString().split('T')[0],
-  set: val => selectedSaturday.value = new Date(val)
-})
-const selectedWeekRange = computed(() => getWeekRange(selectedSaturday.value))
+const selectedSaturday = ref(weekRange(localToday()).saturday)
+const selectedWeekRange = computed(() => weekRange(selectedSaturday.value))
 
 // Data
 const products = ref([])
-const deliverySummary = ref([])
 const formData = ref(initFormData())
-const { deliveries } = useDeliveries()
+const deliveries = ref([])
+
+// URL State
+const FILTERS = ['all', 'inhouse', 'subcon']
+const DEFAULT_FILTER = 'all'
+const defaultSaturday = weekRange(localToday()).saturday
+
+// Read once at setup — the refs drive all state from here on, so no route watcher.
+function initFromQuery() {
+  const q = route.query
+  const week = Array.isArray(q.week) ? q.week[0] : q.week
+  const filter = Array.isArray(q.filter) ? q.filter[0] : q.filter
+
+  if (typeof week === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(week)) {
+    selectedSaturday.value = weekRange(week).saturday
+  }
+  if (FILTERS.includes(filter)) deliveryTypeFilter.value = filter
+}
+
+function syncQuery() {
+  const query = { ...route.query }
+
+  if (selectedSaturday.value !== defaultSaturday) query.week = selectedSaturday.value
+  else delete query.week
+
+  if (deliveryTypeFilter.value === DEFAULT_FILTER) delete query.filter
+  else query.filter = deliveryTypeFilter.value
+
+  // Skip no-op navigations (Vue Router rejects duplicate locations).
+  const norm = (q) => JSON.stringify(Object.keys(q).sort().map(k => [k, q[k]]))
+  if (norm(query) === norm(route.query)) return
+  router.replace({ query }).catch(() => {})
+}
+
+initFromQuery()
 
 // Computed Deliveries
-const filteredDeliveries = computed(() => {
-  const filtered = deliveries.value.filter(d => deliveryTypeFilter.value === 'all' || d.type === deliveryTypeFilter.value)
+const filteredDeliveries = computed(() =>
+  deliveries.value.filter(d => deliveryTypeFilter.value === 'all' || d.type === deliveryTypeFilter.value)
+)
 
-  // Debug logging
-  console.log('🔍 Filtered Deliveries Debug:', {
-    totalDeliveries: deliveries.value.length,
-    filteredCount: filtered.length,
-    filter: deliveryTypeFilter.value,
-    sampleDelivery: filtered[0] ? {
-      products: filtered[0].products,
-      category: filtered[0].products?.category,
-      quantity: filtered[0].quantity
-    } : null
-  })
+const totalSingleWalledDelivered = computed(() =>
+  filteredDeliveries.value
+    .filter(d => d.products?.category === 'Single Walled')
+    .reduce((sum, d) => sum + (d.quantity || 0), 0)
+)
 
-  return filtered
-})
+const totalDoubleWalledDelivered = computed(() =>
+  filteredDeliveries.value
+    .filter(d => d.products?.category === 'Double Walled')
+    .reduce((sum, d) => sum + (d.quantity || 0), 0)
+)
 
-const totalSingleWalledDelivered = computed(() => {
-  const singleWalled = filteredDeliveries.value.filter(d => d.products?.category === 'Single Walled')
-  const total = singleWalled.reduce((sum, d) => sum + (d.quantity || 0), 0)
-
-  console.log('📊 Single Walled Debug:', {
-    count: singleWalled.length,
-    total,
-    items: singleWalled.map(d => ({ name: d.products?.name, category: d.products?.category, quantity: d.quantity }))
-  })
-
-  return total
-})
-
-const totalDoubleWalledDelivered = computed(() => {
-  const doubleWalled = filteredDeliveries.value.filter(d => d.products?.category === 'Double Walled')
-  const total = doubleWalled.reduce((sum, d) => sum + (d.quantity || 0), 0)
-
-  console.log('📊 Double Walled Debug:', {
-    count: doubleWalled.length,
-    total,
-    items: doubleWalled.map(d => ({ name: d.products?.name, category: d.products?.category, quantity: d.quantity }))
-  })
-
-  return total
-})
-
-const totalDeliveries = computed(() => {
-  const validDeliveries = filteredDeliveries.value.filter(d => ['Single Walled', 'Double Walled'].includes(d.products?.category))
-  const total = validDeliveries.reduce((sum, d) => sum + (d.quantity || 0), 0)
-
-  console.log('📊 Total Deliveries Debug:', {
-    count: validDeliveries.length,
-    total,
-    allCategories: [...new Set(filteredDeliveries.value.map(d => d.products?.category).filter(Boolean))]
-  })
-
-  return total
-})
+const totalDeliveries = computed(() =>
+  filteredDeliveries.value
+    .filter(d => ['Single Walled', 'Double Walled'].includes(d.products?.category))
+    .reduce((sum, d) => sum + (d.quantity || 0), 0)
+)
 
 const dailyCategoryTotals = computed(() => {
   const map = {}
@@ -156,44 +150,65 @@ const groupedDeliveries = computed(() => {
 
 
 
+// Realtime — this page owns its own week-scoped subscription so that inserts
+// elsewhere refresh the SAME dataset the dashboard renders (in-house + subcon).
+let channel = null
+let refreshTimer = null
+
+function scheduleRefresh() {
+  clearTimeout(refreshTimer)
+  refreshTimer = setTimeout(() => { refreshWeek({ silent: true }) }, 500)
+}
+
 // Lifecycle
 onMounted(async () => {
   if (route.query.action === 'new') {
     handleNewEntry()
-    router.replace({ path: route.path, query: {} })
+    const query = { ...route.query }
+    delete query.action
+    router.replace({ path: route.path, query }).catch(() => {})
   }
   const { data } = await supabase.from('products').select('*')
   products.value = data || []
   await refreshWeek()
+
+  channel = supabase
+    .channel('delivery-dashboard')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'deliveries' }, scheduleRefresh)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'subcon_deliveries' }, scheduleRefresh)
+    .subscribe()
 })
 
-watch(selectedSaturday, async () => {
+onUnmounted(() => {
+  clearTimeout(refreshTimer)
+  if (channel) {
+    supabase.removeChannel(channel)
+    channel = null
+  }
+})
+
+watch(selectedSaturday, async (val) => {
+  // Snap first; the re-assignment re-runs this watcher with the snapped value.
+  const snapped = weekRange(val).saturday
+  if (snapped !== val) {
+    selectedSaturday.value = snapped
+    return
+  }
+  syncQuery()
   await refreshWeek()
 })
 
+watch(deliveryTypeFilter, syncQuery)
+
 // Utilities
-function getCurrentDate() {
-  const today = new Date()
-  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+function snapToSaturday() {
+  selectedSaturday.value = weekRange(selectedSaturday.value).saturday
 }
 
-function getNextSaturday(date) {
-  const day = date.getDay()
-  const daysUntilSaturday = (6 - day + 7) % 7
-  const saturday = new Date(date)
-  saturday.setDate(date.getDate() + daysUntilSaturday)
-  saturday.setHours(0, 0, 0, 0)
-  return saturday
-}
-
-function getWeekRange(saturday) {
-  const end = new Date(saturday)
-  const start = new Date(end)
-  start.setDate(end.getDate() - 6)
-  return {
-    start: start.toISOString().split('T')[0],
-    end: end.toISOString().split('T')[0]
-  }
+function formatDateHeading(dateStr) {
+  const d = new Date(dateStr + 'T00:00:00')
+  if (isNaN(d.getTime())) return dateStr
+  return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
 }
 
 function initFormData() {
@@ -203,116 +218,119 @@ function initFormData() {
     subcon_id: '',
     product_id: '',
     quantity: 0,
-    delivery_date: getCurrentDate(),
+    delivery_date: localToday(),
     notes: ''
   }
 }
 
 // Data Fetching
-async function refreshWeek() {
+async function refreshWeek(options = {}) {
   const { start, end } = selectedWeekRange.value
-  await Promise.all([fetchDeliveriesForWeek(start, end), fetchSummaryForWeek(start, end)])
+  // Realtime-driven refreshes pass { silent: true } so bursts never flash a spinner.
+  const silent = options?.silent === true
+  if (!silent) isLoading.value = true
+  try {
+    await fetchDeliveriesForWeek(start, end)
+  } finally {
+    if (!silent) isLoading.value = false
+  }
 }
 
 async function fetchDeliveriesForWeek(start, end) {
-  console.log('🔄 Fetching deliveries for week:', { start, end })
-
   const [inhouseResult, subconResult] = await Promise.all([
     supabase.from('deliveries').select('*, workers(*), products(*)').gte('delivery_date', start).lte('delivery_date', end),
     supabase.from('subcon_deliveries').select('*, subcontractors(*), products(*)').gte('delivery_date', start).lte('delivery_date', end)
   ])
 
-  console.log('📦 Raw fetch results:', {
-    inhouseCount: inhouseResult.data?.length || 0,
-    subconCount: subconResult.data?.length || 0,
-    inhouseError: inhouseResult.error,
-    subconError: subconResult.error,
-    sampleInhouse: inhouseResult.data?.[0],
-    sampleSubcon: subconResult.data?.[0]
-  })
+  const failed = []
+  if (inhouseResult.error) {
+    console.error('Error fetching in-house deliveries:', inhouseResult.error)
+    failed.push('in-house deliveries')
+  }
+  if (subconResult.error) {
+    console.error('Error fetching subcon deliveries:', subconResult.error)
+    failed.push('subcontractor deliveries')
+  }
+  errorMsg.value = failed.length ? `Failed to load ${failed.join(' and ')}. Totals may be incomplete.` : ''
 
   deliveries.value = [
     ...(inhouseResult.data || []).map(d => ({ ...d, type: 'inhouse', name: d.workers?.name || 'Unknown' })),
     ...(subconResult.data || []).map(d => ({ ...d, type: 'subcon', name: d.subcontractors?.name || 'Unknown' }))
   ]
-
-  console.log('✅ Final deliveries array:', {
-    total: deliveries.value.length,
-    withProducts: deliveries.value.filter(d => d.products).length,
-    withCategory: deliveries.value.filter(d => d.products?.category).length,
-    categories: [...new Set(deliveries.value.map(d => d.products?.category).filter(Boolean))]
-  })
-}
-
-async function fetchSummaryForWeek(start, end) {
-  const { data, error } = await supabase.from('delivery_summary').select('*').gte('delivery_date', start).lte('delivery_date', end)
-  if (error) return console.error('Error fetching summary:', error)
-  deliverySummary.value = (data || []).map(entry => ({ ...entry, type: entry.source || 'inhouse' }))
 }
 
 // Form Logic
 function handleNewEntry() {
   formData.value = initFormData()
-  isEditing.value = false
   showForm.value = true
   nextTick(() => document.querySelector('#delivery-form')?.scrollIntoView({ behavior: 'smooth' }))
 }
 
 function resetForm() {
   formData.value = initFormData()
-  isEditing.value = false
-  editingId.value = null
   showForm.value = false
 }
 
 async function handleSubmit(delivery) {
-  let snapshotPrice = delivery.price_snapshot
+  if (isSubmitting.value) return
+  isSubmitting.value = true
 
-  if (delivery.source === 'subcon') {
-    // Fetch subcon_price from products table if not manually provided
-    const { data: productData, error: productError } = await supabase
-      .from('products')
-      .select('subcon_price')
-      .eq('id', delivery.product_id)
-      .single()
+  try {
+    let snapshotPrice = delivery.price_snapshot
 
-    if (productError) {
-      console.error('❌ Failed to fetch subcon_price:', productError.message)
+    if (delivery.source === 'subcon') {
+      // Fetch subcon_price from products table if not manually provided
+      const { data: productData, error: productError } = await supabase
+        .from('products')
+        .select('subcon_price')
+        .eq('id', delivery.product_id)
+        .single()
+
+      if (productError) {
+        console.error('Failed to fetch subcon_price:', productError.message)
+        alert('Failed to save delivery: ' + productError.message)
+        return
+      }
+
+      snapshotPrice = productData.subcon_price || 0
+    }
+
+    const payload = {
+      product_id: delivery.product_id,
+      quantity: delivery.quantity,
+      price_snapshot: snapshotPrice,
+      notes: delivery.notes || ''
+    }
+
+    const error = delivery.source === 'inhouse'
+      ? (await supabase.from('deliveries').insert({ ...payload, worker_id: delivery.worker_id, delivery_date: delivery.delivery_date, status: 'delivered' })).error
+      : (await supabase.from('subcon_deliveries').insert({ ...payload, subcon_id: delivery.subcon_id, delivery_date: delivery.delivery_date })).error
+
+    if (error) {
+      console.error('Submit error:', error.message)
+      alert('Failed to save delivery: ' + error.message)
       return
     }
 
-    snapshotPrice = productData.subcon_price || 0
+    await refreshWeek()
+    resetForm()
+  } finally {
+    isSubmitting.value = false
   }
-
-  const payload = {
-    product_id: delivery.product_id,
-    quantity: delivery.quantity,
-    price_snapshot: snapshotPrice,
-    notes: delivery.notes || ''
-  }
-
-  const error = delivery.source === 'inhouse'
-    ? isEditing.value
-      ? (await supabase.from('deliveries').update({ ...payload, worker_id: delivery.worker_id, delivery_date: delivery.delivery_date, status: 'delivered' }).eq('id', editingId.value)).error
-      : (await supabase.from('deliveries').insert({ ...payload, worker_id: delivery.worker_id, delivery_date: delivery.delivery_date, status: 'delivered' })).error
-    : (await supabase.from('subcon_deliveries').insert({ ...payload, subcon_id: delivery.subcon_id, delivery_date: delivery.delivery_date })).error
-
-  if (error) {
-    console.error('❌ Submit error:', error.message)
-    return
-  }
-
-  await refreshWeek()
-  resetForm()
 }
 
 
 async function handleDelete(id) {
   const delivery = deliveries.value.find(d => d.id === id)
   if (!delivery) return
+  if (!confirm('Delete this delivery? This cannot be undone.')) return
   const table = delivery.type === 'subcon' ? 'subcon_deliveries' : 'deliveries'
   const { error } = await supabase.from(table).delete().eq('id', id)
-  if (error) return console.error("Delete failed:", error)
+  if (error) {
+    console.error('Delete failed:', error)
+    alert('Failed to delete delivery: ' + error.message)
+    return
+  }
   await refreshWeek()
 }
 </script>
@@ -329,12 +347,22 @@ async function handleDelete(id) {
       <SummaryCard title="Total" :value="totalDeliveries" color="green" icon="📊" />
     </div>
 
+    <!-- Fetch Error Banner -->
+    <div v-if="errorMsg"
+      class="mx-6 mb-2 bg-red-900/40 border border-red-500/40 rounded-xl p-4 flex items-center justify-between gap-4">
+      <p class="text-sm text-red-300">{{ errorMsg }}</p>
+      <button @click="refreshWeek()"
+        class="text-xs font-bold text-red-200 bg-red-500/20 hover:bg-red-500/30 px-3 py-2 rounded-lg transition whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400">
+        Retry
+      </button>
+    </div>
+
     <!-- Date Picker and Filter -->
     <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 px-6 py-4">
       <div class="flex items-center gap-2">
-        <label class="text-sm text-gray-400">Select Week:</label>
-        <input type="date" v-model="selectedSaturdayString"
-          class="bg-gray-800 text-white border border-gray-600 rounded px-3 py-2" />
+        <label for="week-select" class="text-sm text-gray-400">Select Week:</label>
+        <input id="week-select" type="date" v-model="selectedSaturday" @change="snapToSaturday"
+          class="min-h-[44px] bg-gray-800 text-white border border-gray-600 rounded px-3 py-2" />
       </div>
       <p class="text-sm text-gray-400 italic">Week: {{ selectedWeekRange.start }} to {{ selectedWeekRange.end }}</p>
     </div>
@@ -342,52 +370,60 @@ async function handleDelete(id) {
     <!-- Filter Buttons -->
     <div class="flex gap-2 px-6 mb-4">
       <button @click="deliveryTypeFilter = 'all'"
-        :class="['px-4 py-2 rounded', deliveryTypeFilter === 'all' ? 'bg-green-600 text-white font-semibold' : 'bg-gray-800 text-gray-300']">All</button>
+        :class="['min-h-[44px] px-4 py-2 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-green-400', deliveryTypeFilter === 'all' ? 'bg-green-600 text-white font-semibold' : 'bg-gray-800 text-gray-300']">All</button>
       <button @click="deliveryTypeFilter = 'inhouse'"
-        :class="['px-4 py-2 rounded', deliveryTypeFilter === 'inhouse' ? 'bg-blue-600 text-white font-semibold' : 'bg-gray-800 text-gray-300']">In-House</button>
+        :class="['min-h-[44px] px-4 py-2 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400', deliveryTypeFilter === 'inhouse' ? 'bg-blue-600 text-white font-semibold' : 'bg-gray-800 text-gray-300']">In-House</button>
       <button @click="deliveryTypeFilter = 'subcon'"
-        :class="['px-4 py-2 rounded', deliveryTypeFilter === 'subcon' ? 'bg-purple-600 text-white font-semibold' : 'bg-gray-800 text-gray-300']">Subcon</button>
+        :class="['min-h-[44px] px-4 py-2 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-purple-400', deliveryTypeFilter === 'subcon' ? 'bg-purple-600 text-white font-semibold' : 'bg-gray-800 text-gray-300']">Subcon</button>
     </div>
 
     <!-- No Deliveries Message -->
-    <div v-if="Array.isArray(groupedDeliveries) && groupedDeliveries.length === 0"
+    <div v-if="!isLoading && Array.isArray(groupedDeliveries) && groupedDeliveries.length === 0"
       class="text-center text-gray-400 italic mt-8">
       No deliveries found for this week.
     </div>
 
     <!-- Main Section -->
-    <div class="flex flex-col lg:flex-row flex-1 overflow-hidden">
+    <div class="flex flex-col lg:flex-row flex-1">
 
       <!-- Delivery Form Panel -->
-      <transition enter-active-class="transition duration-300 ease-out" enter-from-class="opacity-0 translate-x-10"
-        enter-to-class="opacity-100 translate-x-0" leave-active-class="transition duration-200 ease-in"
-        leave-from-class="opacity-100 translate-x-0" leave-to-class="opacity-0 translate-x-10">
-        <DeliveryForm v-if="showForm" class="w-full lg:w-1/3 bg-gray-800 p-6 overflow-y-auto"
-          :delivery-date="deliveryDate" :edit-mode="isEditing" :form-data="formData" @submit="handleSubmit"
-          @cancel-edit="resetForm" />
+      <transition enter-active-class="transition duration-300 ease-out motion-reduce:transition-none"
+        enter-from-class="opacity-0 motion-safe:translate-x-10" enter-to-class="opacity-100 motion-safe:translate-x-0"
+        leave-active-class="transition duration-200 ease-in motion-reduce:transition-none"
+        leave-from-class="opacity-100 motion-safe:translate-x-0" leave-to-class="opacity-0 motion-safe:translate-x-10">
+        <DeliveryForm v-if="showForm" class="w-full lg:w-1/3 bg-gray-800 p-6 overflow-y-auto" :form-data="formData"
+          :is-submitting="isSubmitting" @submit="handleSubmit" @cancel-edit="resetForm" />
       </transition>
 
       <!-- Delivery Groups -->
-      <div class="flex-1 p-6 space-y-8 overflow-y-auto">
-        <div v-for="group in groupedDeliveries" :key="group.date" class="space-y-6">
-          <div class="flex justify-between items-center text-sm text-gray-400">
-            <span>{{ group.date }}</span>
-            <span class="text-base text-gray-200 italic">
-              Single: {{ dailyCategoryTotals[group.date]?.single || 0 }} pcs,
-              Double: {{ dailyCategoryTotals[group.date]?.double || 0 }} pcs
-            </span>
-          </div>
-
-          <DeliveryCard v-for="worker in group.workers" :key="group.date + '-' + worker.name" :worker="worker"
-            :date="group.date" :products="products" :on-refresh="refreshWeek" @delete="handleDelete"
-            @update:deliveries="newDeliveries => worker.deliveries = newDeliveries" />
+      <div class="flex-1 p-6 space-y-8" :aria-busy="isLoading">
+        <!-- Loading State -->
+        <div v-if="isLoading" class="flex flex-col items-center justify-center py-12 space-y-4">
+          <div class="animate-spin text-4xl">🔄</div>
+          <p class="text-white/60">Loading deliveries...</p>
         </div>
+
+        <template v-else>
+          <div v-for="group in groupedDeliveries" :key="group.date" class="space-y-6">
+            <div class="flex justify-between items-center text-sm text-gray-400">
+              <span>{{ formatDateHeading(group.date) }}</span>
+              <span class="text-base text-gray-200 italic">
+                Single: {{ dailyCategoryTotals[group.date]?.single || 0 }} pcs,
+                Double: {{ dailyCategoryTotals[group.date]?.double || 0 }} pcs
+              </span>
+            </div>
+
+            <DeliveryCard v-for="worker in group.workers" :key="group.date + '-' + worker.name" :worker="worker"
+              :date="group.date" :products="products" :on-refresh="refreshWeek" @delete="handleDelete"
+              @update:deliveries="newDeliveries => worker.deliveries = newDeliveries" />
+          </div>
+        </template>
       </div>
     </div>
 
     <!-- Floating Action Button -->
     <button @click="handleNewEntry"
-      class="fixed right-6 bottom-20 z-50 flex items-center gap-2 bg-green-600 hover:bg-green-700 text-white font-bold px-6 py-3 rounded-full shadow-lg transition duration-200 active:scale-95">
+      class="fixed right-6 bottom-20 z-50 flex items-center gap-2 bg-green-600 hover:bg-green-700 text-white font-bold px-6 py-3 rounded-full shadow-lg transition duration-200 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-green-400">
       <Plus class="w-5 h-5 text-white" />
       <span class="text-sm sm:text-base">Add Delivery</span>
     </button>

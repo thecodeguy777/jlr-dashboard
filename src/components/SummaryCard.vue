@@ -4,7 +4,7 @@
         <h3 class="text-base font-semibold text-white/80 mb-2 flex items-center gap-2">
             <span v-if="icon">{{ icon }}</span> {{ title }}
         </h3>
-        <div class="text-2xl font-bold text-white">
+        <div class="text-2xl font-bold text-white tabular-nums">
             {{ formattedValue }}
             <span class="text-sm font-normal text-white/70 ml-1">pcs</span>
         </div>
