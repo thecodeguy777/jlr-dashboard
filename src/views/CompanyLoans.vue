@@ -100,7 +100,7 @@
                             employee.name }}</h3>
                         <p class="text-white/60 text-sm">{{ employee.position }}</p>
                     </div>
-                    <div class="text-right">
+                    <div class="text-right flex flex-col items-end gap-1">
                         <span :class="[
                             'text-xs px-2 py-1 rounded-full font-medium',
                             employee.cashLoans.length > 0
@@ -109,6 +109,11 @@
                         ]">
                             {{ employee.cashLoans.length > 0 ? `${employee.cashLoans.length} Active` : 'No Loans' }}
                         </span>
+                        <button @click.stop="openHistoryModal(employee)"
+                            class="text-xs px-2 py-1 rounded-full font-medium bg-white/10 text-white/60 hover:bg-white/20 hover:text-white transition-all"
+                            title="View loan history">
+                            History
+                        </button>
                     </div>
                 </div>
 
@@ -199,7 +204,7 @@
                             employee.name }}</h3>
                         <p class="text-white/60 text-sm">{{ employee.position }}</p>
                     </div>
-                    <div class="text-right">
+                    <div class="text-right flex flex-col items-end gap-1">
                         <span :class="[
                             'text-xs px-2 py-1 rounded-full font-medium',
                             employee.assetLoans.length > 0
@@ -208,6 +213,11 @@
                         ]">
                             {{ employee.assetLoans.length > 0 ? `${employee.assetLoans.length} Active` : 'No Assets' }}
                         </span>
+                        <button @click.stop="openHistoryModal(employee)"
+                            class="text-xs px-2 py-1 rounded-full font-medium bg-white/10 text-white/60 hover:bg-white/20 hover:text-white transition-all"
+                            title="View loan history">
+                            History
+                        </button>
                     </div>
                 </div>
 
@@ -321,7 +331,7 @@
                         <label class="block text-sm font-medium text-white/70 mb-2">Loan Amount</label>
                         <div class="relative">
                             <span class="absolute left-3 top-1/2 transform -translate-y-1/2 text-white/60">₱</span>
-                            <input v-model="loanForm.amount" type="number" step="100" min="1000" max="100000"
+                            <input v-model.number="loanForm.amount" type="number" step="100" min="1000" max="100000"
                                 class="pl-8 pr-4 py-3 bg-white/10 text-white rounded-lg border border-white/20 placeholder-white/40 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all w-full"
                                 placeholder="0.00" />
                         </div>
@@ -381,13 +391,13 @@
                         class="flex-1 px-4 py-3 bg-white/10 text-white rounded-lg hover:bg-white/20 transition-colors font-medium">
                         Cancel
                     </button>
-                    <button @click="submitLoanApplication" :disabled="!canSubmitLoan" :class="[
+                    <button @click="submitLoanApplication" :disabled="!canSubmitLoan || isSubmitting" :class="[
                         'flex-1 px-4 py-3 rounded-lg font-medium transition-all',
-                        canSubmitLoan
+                        canSubmitLoan && !isSubmitting
                             ? 'bg-blue-600 text-white hover:bg-blue-700 shadow-lg'
                             : 'bg-white/10 text-white/40 cursor-not-allowed'
                     ]">
-                        Submit Application
+                        {{ isSubmitting ? 'Saving...' : 'Submit Application' }}
                     </button>
                 </div>
             </div>
@@ -440,7 +450,7 @@
                         <label class="block text-sm font-medium text-white/70 mb-2">Total Loan Amount</label>
                         <div class="relative">
                             <span class="absolute left-3 top-1/2 transform -translate-y-1/2 text-white/60">₱</span>
-                            <input v-model="assetLoanForm.totalAmount" type="number" step="100" min="1000"
+                            <input v-model.number="assetLoanForm.totalAmount" type="number" step="100" min="1000"
                                 class="pl-8 pr-4 py-3 bg-white/10 text-white rounded-lg border border-white/20 placeholder-white/40 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent transition-all w-full"
                                 placeholder="0.00" />
                         </div>
@@ -452,7 +462,7 @@
                         <label class="block text-sm font-medium text-white/70 mb-2">Fixed Weekly Deduction</label>
                         <div class="relative">
                             <span class="absolute left-3 top-1/2 transform -translate-y-1/2 text-white/60">₱</span>
-                            <input v-model="assetLoanForm.weeklyDeduction" type="number" step="50" min="100"
+                            <input v-model.number="assetLoanForm.weeklyDeduction" type="number" step="50" min="100"
                                 class="pl-8 pr-4 py-3 bg-white/10 text-white rounded-lg border border-white/20 placeholder-white/40 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent transition-all w-full"
                                 placeholder="0.00" />
                         </div>
@@ -501,13 +511,13 @@
                         class="flex-1 px-4 py-3 bg-white/10 text-white rounded-lg hover:bg-white/20 transition-colors font-medium">
                         Cancel
                     </button>
-                    <button @click="submitAssetLoan" :disabled="!canSubmitAssetLoan" :class="[
+                    <button @click="submitAssetLoan" :disabled="!canSubmitAssetLoan || isSubmitting" :class="[
                         'flex-1 px-4 py-3 rounded-lg font-medium transition-all',
-                        canSubmitAssetLoan
+                        canSubmitAssetLoan && !isSubmitting
                             ? 'bg-purple-600 text-white hover:bg-purple-700 shadow-lg'
                             : 'bg-white/10 text-white/40 cursor-not-allowed'
                     ]">
-                        Add Asset Loan
+                        {{ isSubmitting ? 'Saving...' : 'Add Asset Loan' }}
                     </button>
                 </div>
             </div>
@@ -570,7 +580,7 @@
                         <label class="block text-sm font-medium text-white/70 mb-2">Adjust Balance</label>
                         <div class="relative">
                             <span class="absolute left-3 top-1/2 transform -translate-y-1/2 text-white/60">₱</span>
-                            <input v-model="editLoanForm.balance" type="number" step="1" min="0"
+                            <input v-model.number="editLoanForm.balance" type="number" step="1" min="0"
                                 class="pl-8 pr-4 py-3 bg-white/10 text-white rounded-lg border border-white/20 placeholder-white/40 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all w-full"
                                 :placeholder="selectedLoan?.balance?.toString()" />
                         </div>
@@ -579,10 +589,11 @@
 
                     <!-- Remarks -->
                     <div>
-                        <label class="block text-sm font-medium text-white/70 mb-2">Remarks</label>
+                        <label class="block text-sm font-medium text-white/70 mb-2">Adjustment note (appended to history)</label>
                         <textarea v-model="editLoanForm.remarks" rows="2"
                             class="w-full px-4 py-3 bg-white/10 text-white rounded-lg border border-white/20 placeholder-white/40 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all resize-none"
-                            :placeholder="selectedLoan?.remarks || 'Add notes about this adjustment...'"></textarea>
+                            placeholder="Why is this balance being adjusted? (appended to the loan's remarks)"></textarea>
+                        <p v-if="selectedLoan?.remarks" class="text-white/40 text-xs mt-2 break-words">Existing remarks: {{ selectedLoan.remarks }}</p>
                     </div>
 
                     <!-- Quick Actions -->
@@ -597,7 +608,12 @@
                                 class="p-3 rounded-lg bg-white/10 text-white/70 border border-white/20 hover:bg-white/20 transition-all text-sm font-medium">
                                 Reset to Current
                             </button>
+                            <button @click="cancelLoan" :disabled="isSubmitting"
+                                class="col-span-2 p-3 rounded-lg bg-red-500/20 text-red-300 border border-red-500/30 hover:bg-red-500/30 transition-all text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed">
+                                Cancel This Loan
+                            </button>
                         </div>
+                        <p class="text-white/40 text-xs">Cancelling stops payroll deductions and moves the loan to history. The balance is kept as a record.</p>
                     </div>
                 </div>
 
@@ -609,11 +625,119 @@
                     </button>
                     <button @click="updateLoan" :class="[
                         'flex-1 px-4 py-3 rounded-lg font-medium transition-all',
-                        editLoanForm.balance !== '' && editLoanForm.balance !== selectedLoan?.balance
+                        canSaveLoanEdit && !isSubmitting
                             ? 'bg-blue-600 text-white hover:bg-blue-700 shadow-lg'
                             : 'bg-white/10 text-white/40 cursor-not-allowed'
-                    ]" :disabled="editLoanForm.balance === '' || editLoanForm.balance === selectedLoan?.balance">
-                        Save Changes
+                    ]" :disabled="!canSaveLoanEdit || isSubmitting">
+                        {{ isSubmitting ? 'Saving...' : 'Save Changes' }}
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Loan History Modal -->
+        <div v-if="showHistoryModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
+            <div class="bg-gray-900 rounded-2xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto">
+                <!-- Modal Header -->
+                <div class="flex justify-between items-center p-6 border-b border-white/10">
+                    <div>
+                        <h2 class="text-xl font-bold text-white">Loan History</h2>
+                        <p class="text-white/60 text-sm mt-1">{{ selectedEmployee?.name }}</p>
+                    </div>
+                    <button @click="closeHistoryModal" class="text-white/60 hover:text-white transition-colors">
+                        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M6 18L18 6M6 6l12 12"></path>
+                        </svg>
+                    </button>
+                </div>
+
+                <!-- Modal Body -->
+                <div class="p-6 space-y-6">
+                    <!-- All Loans -->
+                    <div class="space-y-3">
+                        <h4 class="text-sm font-medium text-white/70">All Loans</h4>
+
+                        <div v-if="historyAllLoans.length === 0" class="text-white/40 text-sm text-center py-4">
+                            No loans on record for this employee
+                        </div>
+
+                        <div v-for="loan in historyAllLoans" :key="loan.id"
+                            class="bg-white/5 rounded-lg p-3 border border-white/10 space-y-2">
+                            <div class="flex justify-between items-start gap-3">
+                                <div class="flex-1 min-w-0">
+                                    <div>
+                                        <span :class="[
+                                            'text-white text-sm font-medium',
+                                            loan.status === 'cancelled' ? 'line-through text-white/50' : ''
+                                        ]">₱{{ (loan.balance || 0).toLocaleString() }}</span>
+                                        <span :class="[
+                                            'text-white/40 text-xs',
+                                            loan.status === 'cancelled' ? 'line-through' : ''
+                                        ]"> / ₱{{ (loan.amount || 0).toLocaleString() }}</span>
+                                    </div>
+                                    <div class="text-xs mt-1">
+                                        <span :class="loan.loan_category === 'asset' ? 'text-purple-300' : 'text-blue-300'">
+                                            {{ loan.loan_category === 'asset' ? (loan.asset_type || 'Asset') : 'Cash' }}
+                                        </span>
+                                        <span class="text-white/40"> • {{ loan.start_date ? formatDate(loan.start_date) : '-' }}</span>
+                                    </div>
+                                </div>
+                                <div class="flex flex-col items-end gap-2">
+                                    <span :class="[
+                                        'text-xs px-2 py-1 rounded-full font-medium whitespace-nowrap',
+                                        loan.status === 'active' ? 'bg-orange-500/20 text-orange-300' :
+                                        loan.status === 'paid' ? 'bg-green-500/20 text-green-300' :
+                                        'bg-gray-500/20 text-gray-300'
+                                    ]">
+                                        {{ loan.status }}
+                                    </span>
+                                    <button v-if="loan.status === 'paid' || loan.status === 'cancelled'"
+                                        @click="reactivateLoan(loan)" :disabled="isSubmitting"
+                                        class="text-xs px-2 py-1 rounded-lg bg-blue-500/20 text-blue-300 border border-blue-500/30 hover:bg-blue-500/30 transition-all disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap">
+                                        Reactivate
+                                    </button>
+                                </div>
+                            </div>
+                            <p v-if="loan.remarks" class="text-white/40 text-xs break-words">{{ loan.remarks }}</p>
+                        </div>
+                    </div>
+
+                    <!-- Payroll Payments -->
+                    <div class="space-y-3">
+                        <h4 class="text-sm font-medium text-white/70">Payroll Payments</h4>
+
+                        <div v-if="historyLoading" class="text-white/40 text-sm text-center py-4">
+                            Loading payments...
+                        </div>
+
+                        <div v-else-if="historyPayments.length === 0" class="text-white/40 text-sm text-center py-4">
+                            No payroll loan payments found
+                        </div>
+
+                        <div v-else class="space-y-1">
+                            <div v-for="(payment, idx) in historyPayments" :key="`${payment.week_start}-${idx}`"
+                                class="flex justify-between items-center bg-white/5 rounded-lg px-3 py-2 text-sm">
+                                <span class="text-white/60">{{ formatDate(payment.week_start) }}</span>
+                                <span class="text-green-400 font-medium">₱{{ payment.amount.toLocaleString() }}</span>
+                            </div>
+                            <div class="flex justify-between items-center px-3 pt-3 mt-2 border-t border-white/10 text-sm font-medium">
+                                <span class="text-white/80">Total from payroll:</span>
+                                <span class="text-green-400">₱{{ historyPaymentsTotal.toLocaleString() }}</span>
+                            </div>
+                        </div>
+
+                        <p v-if="!historyLoading && Math.abs(historyManualAdjustments) >= 1" class="text-white/40 text-xs">
+                            Manual adjustments / unrecorded: ₱{{ historyManualAdjustments.toLocaleString() }}
+                        </p>
+                    </div>
+                </div>
+
+                <!-- Modal Footer -->
+                <div class="flex gap-3 p-6 border-t border-white/10">
+                    <button @click="closeHistoryModal"
+                        class="flex-1 px-4 py-3 bg-white/10 text-white rounded-lg hover:bg-white/20 transition-colors font-medium">
+                        Close
                     </button>
                 </div>
             </div>
@@ -623,7 +747,11 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import { format } from 'date-fns'
 import { supabase } from '@/lib/supabase'
+
+// Local (device timezone) date string - avoids UTC off-by-one before 8 AM in PH
+const localToday = () => format(new Date(), 'yyyy-MM-dd')
 
 // State
 const searchQuery = ref('')
@@ -632,8 +760,14 @@ const activeLoanTab = ref('cash') // 'cash' or 'asset'
 const showLoanModal = ref(false)
 const showAssetLoanModal = ref(false)
 const showEditLoanModal = ref(false)
+const showHistoryModal = ref(false)
 const selectedEmployee = ref(null)
 const selectedLoan = ref(null)
+const isSubmitting = ref(false)
+
+// Loan history modal state
+const historyPayments = ref([])
+const historyLoading = ref(false)
 
 // Edit loan form
 const editLoanForm = ref({
@@ -668,18 +802,25 @@ const loading = ref(true)
 // Computed properties
 const processedEmployees = computed(() => {
     return employees.value.map(employee => {
-        // Separate cash and asset loans
+        // Separate cash and asset loans (active only - these drive the cards)
         const cashLoans = employee.activeLoans.filter(loan => loan.loan_category !== 'asset')
         const assetLoans = employee.activeLoans.filter(loan => loan.loan_category === 'asset')
 
-        // Cash loan totals
+        // Past loans (paid / cancelled) - history only, never shown on cards
+        const pastLoans = employee.pastLoans || []
+        const pastCashLoans = pastLoans.filter(loan => loan.loan_category !== 'asset')
+        const pastAssetLoans = pastLoans.filter(loan => loan.loan_category === 'asset')
+
+        // Cash loan totals (outstanding = active only, paid = active + completed)
         const cashOutstanding = cashLoans.reduce((sum, loan) => sum + (loan.balance || 0), 0)
         const cashPaid = cashLoans.reduce((sum, loan) => sum + (loan.amount - loan.balance), 0)
+            + pastCashLoans.filter(loan => loan.status === 'paid').reduce((sum, loan) => sum + (loan.amount - loan.balance), 0)
         const cashTotal = cashLoans.reduce((sum, loan) => sum + (loan.amount || 0), 0)
 
-        // Asset loan totals
+        // Asset loan totals (outstanding = active only, paid = active + completed)
         const assetOutstanding = assetLoans.reduce((sum, loan) => sum + (loan.balance || 0), 0)
         const assetPaid = assetLoans.reduce((sum, loan) => sum + (loan.amount - loan.balance), 0)
+            + pastAssetLoans.filter(loan => loan.status === 'paid').reduce((sum, loan) => sum + (loan.amount - loan.balance), 0)
         const assetTotal = assetLoans.reduce((sum, loan) => sum + (loan.amount || 0), 0)
 
         // Combined totals
@@ -692,6 +833,8 @@ const processedEmployees = computed(() => {
             ...employee,
             cashLoans,
             assetLoans,
+            pastCashLoans,
+            pastAssetLoans,
             cashOutstanding,
             cashPaid,
             assetOutstanding,
@@ -772,6 +915,12 @@ const canSubmitLoan = computed(() => {
         parseFloat(loanForm.value.amount) <= 100000
 })
 
+const canSaveLoanEdit = computed(() => {
+    // Empty string / NaN are not submittable; the balance must also have changed
+    return Number.isFinite(editLoanForm.value.balance) &&
+        editLoanForm.value.balance !== selectedLoan.value?.balance
+})
+
 const canSubmitAssetLoan = computed(() => {
     return assetLoanForm.value.assetType &&
         assetLoanForm.value.assetDescription &&
@@ -826,7 +975,7 @@ function openEditLoanModal(loan, employee) {
     selectedEmployee.value = employee
     editLoanForm.value = {
         balance: loan.balance,
-        remarks: loan.remarks || ''
+        remarks: '' // adjustment note only - original remarks are preserved, never overwritten
     }
     showEditLoanModal.value = true
 }
@@ -838,11 +987,34 @@ function closeEditLoanModal() {
 }
 
 async function updateLoan() {
+    if (isSubmitting.value) return
     if (editLoanForm.value.balance === '' || editLoanForm.value.balance === selectedLoan.value?.balance) return
 
+    const newBalance = Number(editLoanForm.value.balance)
+
+    // Validate the new balance before touching the database
+    if (!Number.isFinite(newBalance)) {
+        alert('Please enter a valid balance amount.')
+        return
+    }
+    if (newBalance < 0) {
+        alert('Balance cannot be negative.')
+        return
+    }
+    if (newBalance > (selectedLoan.value?.amount || 0)) {
+        alert('Balance cannot exceed the original loan amount of ₱' + (selectedLoan.value?.amount || 0).toLocaleString() + '.')
+        return
+    }
+
+    isSubmitting.value = true
+
     try {
-        const newBalance = parseFloat(editLoanForm.value.balance)
         const newStatus = newBalance <= 0 ? 'paid' : 'active'
+        const oldBalance = selectedLoan.value.balance || 0
+        const note = (editLoanForm.value.remarks || '').trim()
+
+        // Never overwrite the original remarks - append an adjustment trace instead
+        const remarks = `${selectedLoan.value.remarks || ''} | ADJ ${localToday()}: ₱${oldBalance.toLocaleString()} → ₱${newBalance.toLocaleString()}${note ? ' — ' + note : ''}`.trim()
 
         // Update loan in database
         const { error } = await supabase
@@ -850,7 +1022,7 @@ async function updateLoan() {
             .update({
                 balance: Math.max(0, newBalance),
                 status: newStatus,
-                remarks: editLoanForm.value.remarks || selectedLoan.value.remarks
+                remarks
             })
             .eq('id', selectedLoan.value.id)
 
@@ -869,8 +1041,146 @@ async function updateLoan() {
     } catch (error) {
         console.error('Error updating loan:', error)
         alert('Error updating loan. Please try again.')
+    } finally {
+        isSubmitting.value = false
     }
 }
+
+async function cancelLoan() {
+    if (isSubmitting.value || !selectedLoan.value) return
+    if (!confirm('Cancel this loan? It will stop being deducted from payroll and move to history.')) return
+
+    isSubmitting.value = true
+
+    try {
+        const remarks = `${selectedLoan.value.remarks || ''} | CANCELLED ${localToday()}`.trim()
+
+        const { error } = await supabase
+            .from('loans')
+            .update({
+                status: 'cancelled',
+                remarks
+            })
+            .eq('id', selectedLoan.value.id)
+
+        if (error) {
+            console.error('Error cancelling loan:', error)
+            alert('Error cancelling loan. Please try again.')
+            return
+        }
+
+        alert('Loan cancelled. It has been moved to history.')
+        closeEditLoanModal()
+
+        await fetchEmployeesAndLoans()
+
+    } catch (error) {
+        console.error('Error cancelling loan:', error)
+        alert('Error cancelling loan. Please try again.')
+    } finally {
+        isSubmitting.value = false
+    }
+}
+
+// --- Loan history ---
+function openHistoryModal(employee) {
+    selectedEmployee.value = employee
+    historyPayments.value = []
+    showHistoryModal.value = true
+    fetchHistoryPayments(employee.id)
+}
+
+function closeHistoryModal() {
+    showHistoryModal.value = false
+    selectedEmployee.value = null
+    historyPayments.value = []
+}
+
+async function fetchHistoryPayments(employeeId) {
+    historyLoading.value = true
+
+    try {
+        const { data, error } = await supabase
+            .from('payouts')
+            .select('week_start, deductions')
+            .eq('employee_id', employeeId)
+            .not('confirmed_at', 'is', null)
+            .order('week_start', { ascending: false })
+            .limit(60)
+
+        if (error) {
+            console.error('Error fetching loan payment history:', error)
+            historyPayments.value = []
+            return
+        }
+
+        historyPayments.value = (data || [])
+            .map(row => ({
+                week_start: row.week_start,
+                amount: Number(row.deductions?.loan || 0)
+            }))
+            .filter(row => row.amount > 0)
+
+    } catch (error) {
+        console.error('Error fetching loan payment history:', error)
+        historyPayments.value = []
+    } finally {
+        historyLoading.value = false
+    }
+}
+
+async function reactivateLoan(loan) {
+    if (isSubmitting.value) return
+    if (!confirm('Reactivate this loan? It will resume being deducted from payroll.')) return
+
+    isSubmitting.value = true
+
+    try {
+        const { error } = await supabase
+            .from('loans')
+            .update({ status: 'active' })
+            .eq('id', loan.id)
+
+        if (error) {
+            console.error('Error reactivating loan:', error)
+            alert('Error reactivating loan. Please try again.')
+            return
+        }
+
+        await fetchEmployeesAndLoans()
+
+        // Re-point the modal at the refreshed employee record
+        if (selectedEmployee.value) {
+            const refreshed = processedEmployees.value.find(e => e.id === selectedEmployee.value.id)
+            if (refreshed) selectedEmployee.value = refreshed
+        }
+
+    } catch (error) {
+        console.error('Error reactivating loan:', error)
+        alert('Error reactivating loan. Please try again.')
+    } finally {
+        isSubmitting.value = false
+    }
+}
+
+// All loans (active + past) for the employee shown in the history modal
+const historyAllLoans = computed(() => {
+    const emp = selectedEmployee.value
+    if (!emp) return []
+    return [...(emp.cashLoans || []), ...(emp.assetLoans || []), ...(emp.pastCashLoans || []), ...(emp.pastAssetLoans || [])]
+})
+
+const historyPaymentsTotal = computed(() => {
+    return historyPayments.value.reduce((sum, row) => sum + row.amount, 0)
+})
+
+// Difference between recorded loan progress and payroll deductions = manual edits
+const historyManualAdjustments = computed(() => {
+    const totalPaidAllLoans = historyAllLoans.value
+        .filter(loan => loan.status !== 'cancelled')
+        .reduce((sum, loan) => sum + ((loan.amount || 0) - (loan.balance || 0)), 0)
+    return totalPaidAllLoans - historyPaymentsTotal.value
+})
 
 function calculateWeeksToPay() {
     if (!assetLoanForm.value.totalAmount || !assetLoanForm.value.weeklyDeduction) return 0
@@ -899,7 +1209,10 @@ function calculateTotalAmount() {
 }
 
 async function submitLoanApplication() {
+    if (isSubmitting.value) return
     if (!canSubmitLoan.value) return
+
+    isSubmitting.value = true
 
     try {
         const loanAmount = parseFloat(loanForm.value.amount)
@@ -908,14 +1221,14 @@ async function submitLoanApplication() {
         const totalWithInterest = calculateTotalAmount()
 
         // Insert new loan into database
-        const { data, error } = await supabase
+        const { error } = await supabase
             .from('loans')
             .insert({
                 worker_id: selectedEmployee.value.id,
                 amount: totalWithInterest, // Total amount to be repaid (including interest)
                 balance: totalWithInterest, // Current remaining balance
                 status: 'active',
-                start_date: new Date().toISOString().split('T')[0],
+                start_date: localToday(),
                 remarks: `${loanForm.value.type} - ${loanForm.value.purpose} (Principal: ₱${loanAmount.toLocaleString()})`
             })
             .select()
@@ -926,19 +1239,6 @@ async function submitLoanApplication() {
             return
         }
 
-        // Add to local state immediately for UI update
-        const newLoan = {
-            id: data[0].id,
-            worker_id: selectedEmployee.value.id,
-            amount: totalWithInterest,
-            balance: totalWithInterest,
-            start_date: new Date().toISOString().split('T')[0],
-            status: 'active',
-            remarks: `${loanForm.value.type} - ${loanForm.value.purpose} (Principal: ₱${loanAmount.toLocaleString()})`
-        }
-
-        selectedEmployee.value.activeLoans.push(newLoan)
-
         alert('Loan application submitted successfully!')
         closeLoanModal()
 
@@ -948,11 +1248,16 @@ async function submitLoanApplication() {
     } catch (error) {
         console.error('Error submitting loan application:', error)
         alert('Error submitting loan application. Please try again.')
+    } finally {
+        isSubmitting.value = false
     }
 }
 
 async function submitAssetLoan() {
+    if (isSubmitting.value) return
     if (!canSubmitAssetLoan.value) return
+
+    isSubmitting.value = true
 
     try {
         const totalAmount = parseFloat(assetLoanForm.value.totalAmount)
@@ -962,14 +1267,14 @@ async function submitAssetLoan() {
         const remarks = `${assetLoanForm.value.assetType} - ${assetLoanForm.value.assetDescription}${assetLoanForm.value.remarks ? ' | ' + assetLoanForm.value.remarks : ''}`
 
         // Insert new asset loan into database
-        const { data, error } = await supabase
+        const { error } = await supabase
             .from('loans')
             .insert({
                 worker_id: selectedEmployee.value.id,
                 amount: totalAmount,
                 balance: totalAmount,
                 status: 'active',
-                start_date: new Date().toISOString().split('T')[0],
+                start_date: localToday(),
                 remarks: remarks,
                 loan_category: 'asset',
                 asset_type: assetLoanForm.value.assetType,
@@ -983,22 +1288,6 @@ async function submitAssetLoan() {
             return
         }
 
-        // Add to local state immediately for UI update
-        const newLoan = {
-            id: data[0].id,
-            worker_id: selectedEmployee.value.id,
-            amount: totalAmount,
-            balance: totalAmount,
-            start_date: new Date().toISOString().split('T')[0],
-            status: 'active',
-            remarks: remarks,
-            loan_category: 'asset',
-            asset_type: assetLoanForm.value.assetType,
-            weekly_deduction: weeklyDeduction
-        }
-
-        selectedEmployee.value.activeLoans.push(newLoan)
-
         alert('Asset loan added successfully!')
         closeAssetLoanModal()
 
@@ -1008,6 +1297,8 @@ async function submitAssetLoan() {
     } catch (error) {
         console.error('Error submitting asset loan:', error)
         alert('Error submitting asset loan. Please try again.')
+    } finally {
+        isSubmitting.value = false
     }
 }
 
@@ -1016,10 +1307,11 @@ async function fetchEmployeesAndLoans() {
     try {
         loading.value = true
 
-        // Fetch all workers
+        // Fetch active workers only
         const { data: workers, error: workersError } = await supabase
             .from('workers')
             .select('id, name')
+            .eq('is_active', true)
             .order('name')
 
         if (workersError) {
@@ -1027,11 +1319,10 @@ async function fetchEmployeesAndLoans() {
             return
         }
 
-        // Fetch all active loans
+        // Fetch ALL loans (active + paid + cancelled) so history is available
         const { data: loans, error: loansError } = await supabase
             .from('loans')
             .select('*')
-            .eq('status', 'active')
             .order('start_date', { ascending: false })
 
         if (loansError) {
@@ -1039,20 +1330,24 @@ async function fetchEmployeesAndLoans() {
             return
         }
 
-        // Group loans by worker
-        const loansByWorker = {}
+        // Group loans by worker, split into active vs past (paid / cancelled)
+        const activeByWorker = {}
+        const pastByWorker = {}
         loans?.forEach(loan => {
-            if (!loansByWorker[loan.worker_id]) {
-                loansByWorker[loan.worker_id] = []
+            if (loan.status !== 'active' && loan.status !== 'paid' && loan.status !== 'cancelled') return
+            const bucket = loan.status === 'active' ? activeByWorker : pastByWorker
+            if (!bucket[loan.worker_id]) {
+                bucket[loan.worker_id] = []
             }
-            loansByWorker[loan.worker_id].push(loan)
+            bucket[loan.worker_id].push(loan)
         })
 
         // Combine workers with their loans
         employees.value = workers?.map(worker => ({
             ...worker,
             position: 'RenewCo Employee', // Hardcoded position
-            activeLoans: loansByWorker[worker.id] || []
+            activeLoans: activeByWorker[worker.id] || [],
+            pastLoans: pastByWorker[worker.id] || []
         })) || []
 
     } catch (error) {
@@ -1063,7 +1358,6 @@ async function fetchEmployeesAndLoans() {
 }
 
 onMounted(() => {
-    console.log('Company Loans page loaded')
     fetchEmployeesAndLoans()
 })
 </script>
