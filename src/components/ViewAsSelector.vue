@@ -4,7 +4,7 @@
             <!-- Viewing As Badge -->
             <div v-if="userStore.isViewingAsOther"
                  class="bg-yellow-600 text-white px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-2 shadow-lg">
-                <span>👁️ Viewing as {{ userStore.viewingAsUser.full_name }}</span>
+                <span>👁️ Acting as {{ userStore.viewingAsUser.full_name }} — edits saved as them</span>
                 <button @click="clearView" class="hover:bg-white/20 rounded-full p-1 transition">
                     <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
@@ -20,7 +20,7 @@
             >
                 <option value="">👁️ View As...</option>
                 <option v-for="user in users" :key="user.id" :value="user.id">
-                    {{ user.full_name }}
+                    {{ user.full_name || 'Unnamed user' }}
                 </option>
             </select>
         </div>
@@ -28,13 +28,15 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useUserStore } from '@/stores/useUserStore'
 import { supabase } from '@/lib/supabase'
 
 const userStore = useUserStore()
 const users = ref([])
-const selectedUserId = ref('')
+// Keep the select in sync with an impersonation already active in the store
+// (the component remounts on every page that uses it).
+const selectedUserId = ref(userStore.viewingAsUser?.id || '')
 
 // Only show View As to main admin (not employee_admin)
 const canViewAs = computed(() => userStore.role === 'admin')
@@ -43,7 +45,7 @@ async function fetchUsers() {
     try {
         const { data, error } = await supabase
             .from('user_profiles')
-            .select('id, email, full_name, role')
+            .select('id, full_name, role')
             .order('full_name', { ascending: true })
 
         if (error) {
@@ -51,8 +53,8 @@ async function fetchUsers() {
             return
         }
 
-        users.value = data || []
-        console.log('[ViewAsSelector] Loaded users:', users.value.length, users.value)
+        // No point impersonating yourself
+        users.value = (data || []).filter(u => u.id !== userStore.user?.id)
     } catch (err) {
         console.error('[ViewAsSelector] Unexpected error:', err)
     }
@@ -85,4 +87,22 @@ onMounted(() => {
         fetchUsers()
     }
 })
+
+
+// The role can resolve after mount (profile fetch) - load the list then too
+watch(canViewAs, (can) => {
+    if (can && !users.value.length) {
+        fetchUsers()
+    }
+})
 </script>
+
+<style scoped>
+/* The select itself is styled dark with white text, but the native dropdown
+   popup renders on a light background (Windows) - without this the option
+   text is white-on-white and invisible. */
+select option {
+    background-color: #1f2937;
+    color: #fff;
+}
+</style>

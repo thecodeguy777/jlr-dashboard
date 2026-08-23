@@ -14,6 +14,15 @@
             </div>
         </div>
 
+        <!-- Fetch Error Banner -->
+        <div v-if="fetchError" class="bg-red-900/40 border border-red-500/40 rounded-xl p-4 mb-6 flex items-center justify-between gap-4">
+            <p class="text-sm text-red-300">{{ fetchError }}</p>
+            <button @click="fetchTransactions"
+                class="text-xs font-bold text-red-200 bg-red-500/20 hover:bg-red-500/30 px-3 py-2 rounded-lg transition whitespace-nowrap">
+                Retry
+            </button>
+        </div>
+
         <!-- View Toggle -->
         <div class="flex gap-2 mb-6">
             <button v-for="view in ['Daily', 'Monthly']" :key="view" @click="switchView(view.toLowerCase())" :class="[
@@ -345,6 +354,8 @@ const editingEntry = ref(null)
 
 const expenses = ref([])
 const topups = ref([])
+const fetchError = ref(null)
+let fetchSeq = 0
 const expandedCategories = ref(new Set())
 
 const expenseCategories = [
@@ -593,6 +604,9 @@ function openModal(entry = null) {
 }
 
 async function fetchTransactions() {
+    // Overlapping fetches (mount + ViewAsSelector) must not apply out of order:
+    // only the latest sequence number is allowed to commit its result.
+    const seq = ++fetchSeq
     try {
         const isAdmin = userStore.role === 'admin' || userStore.role === 'employee_admin'
         const effectiveUserId = userStore.effectiveUserId
@@ -614,7 +628,11 @@ async function fetchTransactions() {
                         role
                     )
                 `)
+                // `date` is non-unique (many rows per day); without a unique
+                // tiebreaker, rows can shuffle between pages and get duplicated
+                // or skipped, corrupting every total computed from this list.
                 .order('date', { ascending: false })
+                .order('id', { ascending: true })
                 .range(from, from + PAGE_SIZE - 1)
 
             // If viewing as a specific user OR not admin, filter by user
@@ -628,6 +646,9 @@ async function fetchTransactions() {
 
             if (error) {
                 console.error('[fetchTransactions] Supabase error:', error)
+                if (seq === fetchSeq) {
+                    fetchError.value = 'Failed to load transactions — the totals shown may be incomplete.'
+                }
                 return
             }
 
@@ -643,23 +664,26 @@ async function fetchTransactions() {
             }
         }
 
+        if (seq !== fetchSeq) return
+
+        fetchError.value = null
         // Separate by type
         expenses.value = allData.filter(entry => entry.type === 'expense')
         topups.value = allData.filter(entry => entry.type === 'topup')
-
-        console.log('[fetchTransactions] Loaded:', {
-            total: allData.length,
-            expenses: expenses.value.length,
-            topups: topups.value.length,
-        })
     } catch (err) {
         console.error('[fetchTransactions] Unexpected error:', err)
+        if (seq === fetchSeq) {
+            fetchError.value = 'Failed to load transactions — the totals shown may be incomplete.'
+        }
     }
 }
 
 async function saveTransaction(entry) {
     try {
-        const userId = userStore.user?.id
+        // When an admin is "viewing as" someone, edits are made AS that user -
+        // otherwise the new transaction would belong to the admin and vanish
+        // from the filtered list immediately.
+        const userId = userStore.effectiveUserId
         if (!userId) {
             console.error('[saveTransaction] No user ID found.')
             return
@@ -673,17 +697,29 @@ async function saveTransaction(entry) {
         let result
         const isEditMode = editingEntry.value && editingEntry.value.id
         if (isEditMode) {
+            // Editing keeps the transaction's original owner
+            delete payload.user_id
             result = await supabase
                 .from('transactions')
                 .update(payload)
                 .eq('id', editingEntry.value.id)
+                .select()
         } else {
             result = await supabase
                 .from('transactions')
                 .insert(payload)
+                .select()
         }
         if (result.error) {
             console.error('[saveTransaction] Supabase error:', result.error.message)
+            alert('Failed to save: ' + result.error.message)
+            return
+        }
+        // RLS can block a write by matching zero rows WITHOUT an error -
+        // surface that instead of silently pretending it worked.
+        if (!result.data || result.data.length === 0) {
+            console.error('[saveTransaction] No rows written - likely blocked by a row security policy.')
+            alert('Nothing was saved - you may not have permission to modify this transaction.')
             return
         }
         editingEntry.value = null
@@ -696,7 +732,18 @@ async function saveTransaction(entry) {
 
 async function deleteTransaction(entry) {
     if (entry.id) {
-        await supabase.from('transactions').delete().eq('id', entry.id)
+        const { data, error } = await supabase
+            .from('transactions')
+            .delete()
+            .eq('id', entry.id)
+            .select()
+        if (error) {
+            console.error('[deleteTransaction] Supabase error:', error.message)
+            alert('Failed to delete: ' + error.message)
+        } else if (!data || data.length === 0) {
+            console.error('[deleteTransaction] No rows deleted - likely blocked by a row security policy.')
+            alert('Nothing was deleted - you may not have permission to delete this transaction.')
+        }
         await fetchTransactions()
     }
     editingEntry.value = null
