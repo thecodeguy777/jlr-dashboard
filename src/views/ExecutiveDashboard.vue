@@ -245,7 +245,7 @@
                 </div>
                 <span class="text-blue-300 text-sm font-medium">In-house</span>
               </div>
-              <p class="text-white text-xl font-bold">{{ filteredInHouseDeliveries.length }} deliveries</p>
+              <p class="text-white text-xl font-bold">{{ categorizedInHouseDeliveries.length }} deliveries</p>
             </div>
             <div class="space-y-2">
               <div class="flex justify-between items-center">
@@ -275,7 +275,7 @@
                 </div>
                 <span class="text-purple-300 text-sm font-medium">Subcontractor</span>
               </div>
-              <p class="text-white text-xl font-bold">{{ filteredSubconDeliveries.length }} deliveries</p>
+              <p class="text-white text-xl font-bold">{{ categorizedSubconDeliveries.length }} deliveries</p>
             </div>
             <div class="space-y-2">
               <div class="flex justify-between items-center">
@@ -397,6 +397,7 @@
                     <th class="text-left py-2 pr-4 text-indigo-300">Savings</th>
                     <th class="text-left py-2 pr-4 text-indigo-300">Contributions</th>
                     <th class="text-left py-2 pr-4 text-indigo-300">Deductibles</th>
+                    <th class="text-left py-2 pr-4 text-indigo-300">Commission</th>
                     <th class="text-left py-2 pr-4 text-indigo-300">Allowance</th>
                     <th class="text-left py-2 pr-4 text-indigo-300">Refund</th>
                     <th class="text-left py-2 text-indigo-300">Total</th>
@@ -411,6 +412,7 @@
                     <td class="py-2 pr-4 text-red-300">{{ person.savings || '' }}</td>
                     <td class="py-2 pr-4 text-red-300">{{ person.contributions || '' }}</td>
                     <td class="py-2 pr-4 text-red-300">{{ person.deductibles || '' }}</td>
+                    <td class="py-2 pr-4 text-green-300">{{ person.commission || '' }}</td>
                     <td class="py-2 pr-4 text-green-300">{{ person.allowance || '' }}</td>
                     <td class="py-2 pr-4 text-green-300">{{ person.refund || '' }}</td>
                     <td class="py-2 font-bold text-indigo-400">{{ person.total || '' }}</td>
@@ -424,6 +426,7 @@
                     <th class="text-left py-3 pr-4 text-red-400">₱{{ totalColumn('savings') }}</th>
                     <th class="text-left py-3 pr-4 text-red-400">₱{{ totalColumn('contributions') }}</th>
                     <th class="text-left py-3 pr-4 text-red-400">₱{{ totalColumn('deductibles') }}</th>
+                    <th class="text-left py-3 pr-4 text-green-400">₱{{ totalColumn('commission') }}</th>
                     <th class="text-left py-3 pr-4 text-green-400">₱{{ totalColumn('allowance') }}</th>
                     <th class="text-left py-3 pr-4 text-green-400">₱{{ totalColumn('refund') }}</th>
                     <th class="text-left py-3 font-bold text-indigo-400">₱{{ totalColumn('total') }}</th>
@@ -619,7 +622,7 @@
             </div>
           </div>
 
-          <div class="space-y-3 max-h-80 overflow-y-auto">
+          <div class="space-y-3">
             <div v-for="record in pandiDeliveryRecords" :key="record.date"
               class="bg-white/5 rounded-lg p-3 border border-white/10 hover:bg-white/10 transition-colors">
               <div class="flex items-center justify-between mb-2">
@@ -668,7 +671,7 @@
             </div>
           </div>
 
-          <div class="space-y-3 max-h-80 overflow-y-auto">
+          <div class="space-y-3">
             <div v-for="record in subconDeliveryRecords" :key="record.date"
               class="bg-white/5 rounded-lg p-3 border border-white/10 hover:bg-white/10 transition-colors">
               <div class="flex items-center justify-between mb-2">
@@ -959,10 +962,10 @@
                   'month' : 'day' }}:</span>
                 <span :class="[
                   'text-xs font-medium',
-                  scrapChange > 0 ? 'text-green-400' : scrapChange < 0 ? 'text-red-400' : 'text-white/40'
+                  scrapPercentChange > 0 ? 'text-green-400' : scrapPercentChange < 0 ? 'text-red-400' : 'text-white/40'
                 ]">
-                  <template v-if="scrapChange > 0">↑ +{{ scrapChange }}%</template>
-                  <template v-else-if="scrapChange < 0">↓ {{ scrapChange }}%</template>
+                  <template v-if="scrapPercentChange > 0">↑ +{{ scrapPercentChange }}%</template>
+                  <template v-else-if="scrapPercentChange < 0">↓ {{ scrapPercentChange }}%</template>
                   <template v-else>— No change</template>
                 </span>
               </div>
@@ -980,7 +983,8 @@
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { supabase } from '@/lib/supabase'
-import { format, subDays, startOfWeek, endOfWeek, addDays } from 'date-fns'
+import { format, subDays, addDays } from 'date-fns'
+import { localToday, weekRange, monthRange, addDaysStr } from '@/lib/dateRanges'
 import { v4 as uuidv4 } from 'uuid'
 import DeliveryBarChart from '../components/BarChart.vue'
 import ProductPieChart from '../components/ProductPieChart.vue'
@@ -991,7 +995,7 @@ const router = useRouter()
 onMounted(fetchData)
 
 const level = ref('weekly')
-const deliveryDate = ref(new Date().toISOString().split('T')[0]) // Set to current date
+const deliveryDate = ref(localToday()) // Set to current date
 const isLoading = ref(true)
 
 // Data
@@ -1025,40 +1029,35 @@ const computedGrossPayroll = computed(() => {
   }, 0)
 })
 
-function getCurrentDate() {
-  const today = new Date()
-  return today.toISOString().split('T')[0]
-}
-
 function formatDate(date) {
   return new Date(date).toLocaleDateString(undefined, {
     month: 'short', day: 'numeric', year: 'numeric'
   })
 }
 
-const selectedDate = computed(() => new Date(deliveryDate.value))
+// ONE window for everything on this page: deliveries, transactions, payouts,
+// scrap and bodega all query the same [start .. end] pair (and [prevStart ..
+// prevEnd] for the comparison period). All values are 'yyyy-MM-dd' strings, so
+// the math is timezone-independent.
+const dateRange = computed(() => {
+  if (level.value === 'weekly') {
+    return weekRange(deliveryDate.value)
+  }
 
-const weekStart = computed(() => {
-  const date = new Date(selectedDate.value)
-  const saturday = calculateSaturday(date)
-  const start = calculateStartOfWeek(saturday)
-  start.setHours(0, 0, 0, 0)
-  return start
-})
+  if (level.value === 'monthly') {
+    const r = monthRange(deliveryDate.value.slice(0, 7))
+    return { ...r, saturday: null }
+  }
 
-const weekEnd = computed(() => {
-  const end = new Date(weekStart.value)
-  end.setDate(end.getDate() + 7)
-  end.setHours(23, 59, 59, 999)
-  return end
-})
-
-const monthStart = computed(() => new Date(selectedDate.value.getFullYear(), selectedDate.value.getMonth(), 1))
-
-const monthEnd = computed(() => {
-  const end = new Date(selectedDate.value.getFullYear(), selectedDate.value.getMonth() + 1, 1)
-  end.setMilliseconds(-1)
-  return end
+  // daily
+  const prev = addDaysStr(deliveryDate.value, -1)
+  return {
+    start: deliveryDate.value,
+    end: deliveryDate.value,
+    prevStart: prev,
+    prevEnd: prev,
+    saturday: null
+  }
 })
 
 // Create a reusable function to fetch all data
@@ -1066,12 +1065,11 @@ async function fetchData() {
   isLoading.value = true
 
   try {
-    // Get date ranges for current and previous periods
-    const { start, end } = getDateRange()
-    const { start: lastStart, end: lastEnd } = getPreviousDateRange()
+    // Single date window for current and previous periods
+    const { start, end, prevStart: lastStart, prevEnd: lastEnd } = dateRange.value
 
     // Fetch payout breakdown data (matching AdminDashboard logic)
-    let payoutQuery = supabase
+    const { data: payoutsThisWeek, error: payoutBreakdownError } = await supabase
       .from('payouts')
       .select(`
         employee_id,
@@ -1079,6 +1077,7 @@ async function fetchData() {
         paid_by_hours,
         deductions,
         allowances,
+        commissions,
         net_total,
         confirmed_at,
         week_start,
@@ -1087,19 +1086,8 @@ async function fetchData() {
         )
       `)
       .not('confirmed_at', 'is', null)
-
-    // For monthly: filter by week_start date range, for weekly: exact week_start match
-    if (level.value === 'monthly') {
-      payoutQuery = payoutQuery
-        .gte('week_start', start)
-        .lte('week_start', end)
-    } else {
-      payoutQuery = payoutQuery
-        .gte('week_start', start)
-        .lte('week_start', end)
-    }
-
-    const { data: payoutsThisWeek, error: payoutBreakdownError } = await payoutQuery
+      .gte('week_start', start)
+      .lte('week_start', end)
 
     if (payoutBreakdownError) {
       console.error('Error fetching payouts:', payoutBreakdownError)
@@ -1116,6 +1104,7 @@ async function fetchData() {
             savings: 0,
             contributions: 0,
             deductibles: 0,
+            commission: 0,
             allowance: 0,
             refund: 0,
             total: 0
@@ -1124,12 +1113,17 @@ async function fetchData() {
 
         const d = p.deductions || {}
         const a = p.allowances || {}
+        const c = p.commissions || {}
 
         employeePayouts[p.employee_id].gross += (p.gross_income || 0)
         employeePayouts[p.employee_id].cashAdvance += parseFloat(d.cash_advance || 0)
         employeePayouts[p.employee_id].savings += parseFloat(d.savings || 0)
         employeePayouts[p.employee_id].contributions += parseFloat(d.sss || 0)
         employeePayouts[p.employee_id].deductibles += parseFloat(d.loan || 0)
+        employeePayouts[p.employee_id].commission += Object.values(c).reduce((sum, val) => {
+          const num = parseFloat(val)
+          return sum + (isNaN(num) ? 0 : num)
+        }, 0)
         employeePayouts[p.employee_id].allowance += Object.values(a).reduce((sum, val) => {
           const num = parseFloat(val)
           return sum + (isNaN(num) ? 0 : num)
@@ -1146,30 +1140,20 @@ async function fetchData() {
         savings: p.savings ? parseFloat(p.savings).toFixed(2) : '',
         contributions: p.contributions ? parseFloat(p.contributions).toFixed(2) : '',
         deductibles: p.deductibles ? parseFloat(p.deductibles).toFixed(2) : '',
+        commission: p.commission ? parseFloat(p.commission).toFixed(2) : '',
         allowance: p.allowance ? parseFloat(p.allowance).toFixed(2) : '',
         refund: p.refund ? parseFloat(p.refund).toFixed(2) : '',
         total: p.total ? parseFloat(p.total).toFixed(2) : ''
       }))
-
-      console.log('Payroll Data:', {
-        start,
-        end,
-        payouts: payoutsThisWeek,
-        breakdown: payoutBreakdown.value
-      })
     }
 
     // Fetch all-time balance (cumulative closing balance like CashTracker)
     await fetchAllTimeBalance()
 
-    // Fetch cash tracker data (expenses and comparisons) - use transaction date ranges (Sunday-based)
-    const { start: transStart, end: transEnd } = getTransactionDateRange()
-    const { start: transLastStart, end: transLastEnd } = getPreviousTransactionDateRange()
-    console.log('🔍 Transaction date ranges:', {
-      current: { start: transStart, end: transEnd },
-      previous: { start: transLastStart, end: transLastEnd }
-    })
-    await fetchCashTrackerData(transStart, transEnd, transLastStart, transLastEnd)
+    // Fetch cash tracker data (expenses, scrap and comparisons) on the SAME window
+    // as everything else. This also sets weeklyScrapRevenue / lastWeekScrapRevenue
+    // / scrapPercentChange, so no separate scrap query is needed.
+    await fetchCashTrackerData(start, end, lastStart, lastEnd)
 
     // Fetch client prices first
     const { data: clientPrices, error: priceErr } = await supabase
@@ -1186,83 +1170,34 @@ async function fetchData() {
       clientPriceMap.value = priceMap
     }
 
-    // Fetch scrap revenue from transactions
-    const { data: scrapTopups, error: scrapErr } = await supabase
-      .from('transactions')
-      .select('amount, date')
-      .eq('type', 'topup')
-      .eq('category', 'Scrap')
-      .gte('date', start)
-      .lte('date', end)
-
-    if (!scrapErr && scrapTopups) {
-      weeklyScrapRevenue.value = scrapTopups.reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0)
-      console.log('Current Period Scrap Revenue:', {
-        start,
-        end,
-        transactions: scrapTopups,
-        total: weeklyScrapRevenue.value
-      })
-    }
-
-    // Fetch previous period scrap revenue for comparison
-    const { start: lastScrapStart, end: lastScrapEnd } = getPreviousDateRange()
-    const { data: prevScrapTopups, error: prevScrapErr } = await supabase
-      .from('transactions')
-      .select('amount, date')
-      .eq('type', 'topup')
-      .eq('category', 'Scrap')
-      .gte('date', lastScrapStart)
-      .lte('date', lastScrapEnd)
-
-    if (!prevScrapErr && prevScrapTopups) {
-      const prevScrapRevenue = prevScrapTopups.reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0)
-      console.log('Previous Period Scrap Revenue:', {
-        lastScrapStart,
-        lastScrapEnd,
-        transactions: prevScrapTopups,
-        total: prevScrapRevenue
-      })
-    }
-
-    // Fetch current period deliveries - filter by date to avoid 1000 row limit
-    // For monthly view, fetch full month; for weekly/daily, the range is narrower
-    const deliveryStart = level.value === 'monthly'
-      ? `${selectedDate.value.getFullYear()}-${String(selectedDate.value.getMonth() + 1).padStart(2, '0')}-01`
-      : start
-    const deliveryEnd = level.value === 'monthly'
-      ? `${selectedDate.value.getFullYear()}-${String(selectedDate.value.getMonth() + 1).padStart(2, '0')}-${new Date(selectedDate.value.getFullYear(), selectedDate.value.getMonth() + 1, 0).getDate()}`
-      : end
-
+    // Fetch current period deliveries on the unified window
     const { data: inHouseData, error: inHouseError } = await supabase
       .from('deliveries')
       .select('*, products(*), workers(*)')
-      .gte('delivery_date', deliveryStart)
-      .lte('delivery_date', deliveryEnd)
+      .gte('delivery_date', start)
+      .lte('delivery_date', end)
 
     const { data: subconData, error: subconError } = await supabase
       .from('subcon_deliveries')
       .select('*, products(*), subcontractors(*)')
-      .gte('delivery_date', deliveryStart)
-      .lte('delivery_date', deliveryEnd)
+      .gte('delivery_date', start)
+      .lte('delivery_date', end)
 
     if (!inHouseError) deliveries.value = inHouseData || []
     if (!subconError) subconDeliveries.value = subconData || []
 
     // Fetch previous period deliveries for percentage calculations
-    const { start: prevStart, end: prevEnd } = getPreviousDateRange()
-
     const { data: prevInHouseData, error: prevInHouseError } = await supabase
       .from('deliveries')
       .select('quantity, product_id, delivery_date, products(category)')
-      .gte('delivery_date', prevStart)
-      .lte('delivery_date', prevEnd)
+      .gte('delivery_date', lastStart)
+      .lte('delivery_date', lastEnd)
 
     const { data: prevSubconData, error: prevSubconError } = await supabase
       .from('subcon_deliveries')
       .select('quantity, product_id, delivery_date, products(category)')
-      .gte('delivery_date', prevStart)
-      .lte('delivery_date', prevEnd)
+      .gte('delivery_date', lastStart)
+      .lte('delivery_date', lastEnd)
 
     if (!prevInHouseError) previousPeriodDeliveries.value = prevInHouseData || []
     if (!prevSubconError) previousPeriodSubconDeliveries.value = prevSubconData || []
@@ -1327,21 +1262,11 @@ async function fetchData() {
         bodegaStock.value = prevMonthStockData
       }
     } else {
-      // Weekly mode: use existing week-based logic
-      const today = new Date(deliveryDate.value)
-      today.setHours(0, 0, 0, 0)
-      const saturday = calculateSaturday(today)
-      const nextSaturday = new Date(saturday)
-      nextSaturday.setDate(saturday.getDate() + 7)
-      const nextWeekStart = calculateBodegaWeekStart(nextSaturday)
-      const currentWeekStart = formatDateForDB(nextWeekStart)
+      // Weekly/daily mode: bodega_stock.week_start stores count-day Saturdays.
+      // Current stock is counted on the selected week's Saturday S; the previous
+      // count is the Saturday before it, which is exactly range.start (S-7).
+      const { saturday: currentWeekStart, start: prevWeekStartStr } = weekRange(deliveryDate.value)
 
-      console.log('Current Stock Query:', {
-        weekStart: currentWeekStart,
-        selectedDate: deliveryDate.value
-      })
-
-      // Use the calculated current week start date
       currentBodegaStockDate.value = currentWeekStart // Store the date for display
       const { data: currentStockData, error: currentStockError } = await supabase
         .from('bodega_stock')
@@ -1352,15 +1277,7 @@ async function fetchData() {
         currentBodegaStock.value = currentStockData
       }
 
-      // Fetch previous bodega stock data (week -1, starts June 21)
-      const startOfWeek = calculateBodegaWeekStart(saturday)
-      const prevWeekStartStr = formatDateForDB(startOfWeek)
-
-      console.log('Previous Stock Query:', {
-        weekStart: prevWeekStartStr,
-        selectedDate: deliveryDate.value
-      })
-
+      // Fetch previous week's bodega stock count
       const { data: prevStockData, error: prevStockError } = await supabase
         .from('bodega_stock')
         .select('*, products(name, category, price_per_unit), workers(name)')
@@ -1381,230 +1298,33 @@ async function fetchData() {
 // Watch for changes in date or level and refetch data
 watch([deliveryDate, level], fetchData)
 
-// Helper function to get date range based on current filter (matching AdminDashboard exactly)
-function getDateRange() {
-  if (level.value === 'weekly') {
-    // Use EXACT same logic as AdminDashboard
-    const today = new Date(deliveryDate.value)
-    today.setHours(0, 0, 0, 0)
+// Categories that count as "product" pieces (everything else is miscellaneous)
+const PIECE_CATEGORIES = ['Single Walled', 'Double Walled']
 
-    const saturday = calculateSaturday(today)
-    const startOfWeek = calculateStartOfWeek(saturday)
-
-    return {
-      start: formatDateForDB(startOfWeek),
-      end: formatDateForDB(saturday)
-    }
-  } else if (level.value === 'monthly') {
-    return {
-      start: monthStart.value.toISOString().split('T')[0],
-      end: monthEnd.value.toISOString().split('T')[0]
-    }
-  } else {
-    const nextDay = new Date(deliveryDate.value)
-    nextDay.setDate(nextDay.getDate() + 1)
-    return {
-      start: deliveryDate.value,
-      end: formatDateForDB(nextDay)
-    }
-  }
-}
-
-// Date range specifically for transaction data (expenses, scrap) - uses Sunday-based weeks
-function getTransactionDateRange() {
-  if (level.value === 'weekly') {
-    // Use 6-day calculation (Sunday to Saturday) to match AdminDashboard and database
-    const today = new Date(deliveryDate.value)
-    today.setHours(0, 0, 0, 0)
-
-    const saturday = calculateSaturday(today)
-    const startOfWeek = new Date(saturday)
-    startOfWeek.setDate(saturday.getDate() - 6)  // Sunday-based week
-
-    return {
-      start: formatDateForDB(startOfWeek),
-      end: formatDateForDB(saturday)
-    }
-  } else if (level.value === 'monthly') {
-    return {
-      start: monthStart.value.toISOString().split('T')[0],
-      end: monthEnd.value.toISOString().split('T')[0]
-    }
-  } else {
-    const nextDay = new Date(deliveryDate.value)
-    nextDay.setDate(nextDay.getDate() + 1)
-    return {
-      start: deliveryDate.value,
-      end: formatDateForDB(nextDay)
-    }
-  }
-}
-
-// AdminDashboard's date calculation functions
-function calculateSaturday(date) {
-  const d = new Date(date)
-  const day = d.getDay()
-  // Saturday is 6
-  const diff = 6 - day
-  d.setDate(d.getDate() + diff)
-  d.setHours(0, 0, 0, 0)
-  return d
-}
-
-function calculateStartOfWeek(saturday) {
-  const startOfWeek = new Date(saturday)
-  startOfWeek.setDate(saturday.getDate() - 7)
-  return startOfWeek
-}
-
-// Separate function for bodega stock (uses old 6-day calculation)
-function calculateBodegaWeekStart(saturday) {
-  const startOfWeek = new Date(saturday)
-  startOfWeek.setDate(saturday.getDate() - 6)
-  return startOfWeek
-}
-
-function formatDateForDB(date) {
-  return date.toISOString().split('T')[0]
-}
-
-// Helper function to get previous period date range (same as AdminDashboard)
-function getPreviousDateRange() {
-  if (level.value === 'weekly') {
-    // Use AdminDashboard's Saturday-based week system
-    const today = new Date(deliveryDate.value)
-    today.setHours(0, 0, 0, 0)
-
-    const saturday = calculateSaturday(today)
-    const lastSaturday = new Date(saturday)
-    lastSaturday.setDate(saturday.getDate() - 7)
-    const lastStartOfWeek = calculateStartOfWeek(lastSaturday)
-
-    return {
-      start: formatDateForDB(lastStartOfWeek),
-      end: formatDateForDB(lastSaturday)
-    }
-  } else if (level.value === 'monthly') {
-    const prevMonthStart = new Date(monthStart.value)
-    prevMonthStart.setMonth(prevMonthStart.getMonth() - 1)
-    const prevMonthEnd = new Date(monthEnd.value)
-    prevMonthEnd.setMonth(prevMonthEnd.getMonth() - 1)
-
-    return {
-      start: prevMonthStart.toISOString().split('T')[0],
-      end: prevMonthEnd.toISOString().split('T')[0]
-    }
-  } else {
-    const prevDay = new Date(deliveryDate.value)
-    prevDay.setDate(prevDay.getDate() - 1)
-    const prevDayStr = prevDay.toISOString().split('T')[0]
-
-    return {
-      start: prevDayStr,
-      end: prevDayStr
-    }
-  }
-}
-
-// Previous transaction date range - uses Sunday-based weeks
-function getPreviousTransactionDateRange() {
-  if (level.value === 'weekly') {
-    // Use 6-day calculation (Sunday to Saturday) for previous week
-    const today = new Date(deliveryDate.value)
-    today.setHours(0, 0, 0, 0)
-
-    const saturday = calculateSaturday(today)
-    const lastSaturday = new Date(saturday)
-    lastSaturday.setDate(saturday.getDate() - 7)
-    const lastStartOfWeek = new Date(lastSaturday)
-    lastStartOfWeek.setDate(lastSaturday.getDate() - 6)  // Sunday-based week
-
-    return {
-      start: formatDateForDB(lastStartOfWeek),
-      end: formatDateForDB(lastSaturday)
-    }
-  } else if (level.value === 'monthly') {
-    const prevMonthStart = new Date(monthStart.value)
-    prevMonthStart.setMonth(prevMonthStart.getMonth() - 1)
-    const prevMonthEnd = new Date(monthEnd.value)
-    prevMonthEnd.setMonth(prevMonthEnd.getMonth() - 1)
-
-    return {
-      start: prevMonthStart.toISOString().split('T')[0],
-      end: prevMonthEnd.toISOString().split('T')[0]
-    }
-  } else {
-    const prevDay = new Date(deliveryDate.value)
-    prevDay.setDate(prevDay.getDate() - 1)
-    const prevDayStr = prevDay.toISOString().split('T')[0]
-
-    return {
-      start: prevDayStr,
-      end: prevDayStr
-    }
-  }
-}
-
-// Filter deliveries by date range
+// Filter deliveries by date range. String comparison against the unified range —
+// no Date objects, so no timezone drift. NOT filtered by category: sales/revenue
+// figures cover all categories (matching AdminDashboard). Piece-count metrics
+// re-filter to Single/Double Walled below.
 const filteredInHouseDeliveries = computed(() => {
-  let results = Array.isArray(deliveries.value) ? deliveries.value : []
-
-  if (level.value === 'weekly') {
-    results = results.filter(d => {
-      const date = new Date(d.delivery_date)
-      return date >= weekStart.value && date <= weekEnd.value
-    })
-  } else if (level.value === 'monthly') {
-    results = results.filter(d => {
-      const date = new Date(d.delivery_date)
-      return date >= monthStart.value && date <= monthEnd.value
-    })
-  } else {
-    results = results.filter(d => d.delivery_date === deliveryDate.value)
-  }
-
-  // Filter by category (exclude miscellaneous)
-  results = results.filter(d => ['Single Walled', 'Double Walled'].includes(d.products?.category))
-
-  console.log('Filtered In-house Deliveries:', {
-    date: deliveryDate.value,
-    level: level.value,
-    count: results.length,
-    deliveries: results
-  })
-
-  return results
+  const results = Array.isArray(deliveries.value) ? deliveries.value : []
+  const { start, end } = dateRange.value
+  return results.filter(d => d.delivery_date >= start && d.delivery_date <= end)
 })
 
 const filteredSubconDeliveries = computed(() => {
-  let results = Array.isArray(subconDeliveries.value) ? subconDeliveries.value : []
-
-  if (level.value === 'weekly') {
-    results = results.filter(d => {
-      const date = new Date(d.delivery_date)
-      return date >= weekStart.value && date <= weekEnd.value
-    })
-  } else if (level.value === 'monthly') {
-    results = results.filter(d => {
-      const date = new Date(d.delivery_date)
-      return date >= monthStart.value && date <= monthEnd.value
-    })
-  } else {
-    results = results.filter(d => d.delivery_date === deliveryDate.value)
-  }
-
-  // Filter by category (exclude miscellaneous)
-  results = results.filter(d => ['Single Walled', 'Double Walled'].includes(d.products?.category))
-
-  console.log('Filtered Subcon Deliveries:', {
-    date: deliveryDate.value,
-    level: level.value,
-    count: results.length,
-    deliveries: results
-  })
-
-  return results
+  const results = Array.isArray(subconDeliveries.value) ? subconDeliveries.value : []
+  const { start, end } = dateRange.value
+  return results.filter(d => d.delivery_date >= start && d.delivery_date <= end)
 })
+
+// Single/Double Walled only — used for every piece-count metric
+const categorizedInHouseDeliveries = computed(() =>
+  filteredInHouseDeliveries.value.filter(d => PIECE_CATEGORIES.includes(d.products?.category))
+)
+
+const categorizedSubconDeliveries = computed(() =>
+  filteredSubconDeliveries.value.filter(d => PIECE_CATEGORIES.includes(d.products?.category))
+)
 
 // Combined metrics (excluding miscellaneous)
 const totalDeliveries = computed(() => {
@@ -1675,16 +1395,7 @@ const totalCosts = computed(() => {
   const expenses = totalWeeklyExpenses.value || 0
 
   // Total = payroll + subcon + expenses
-  const total = payroll + subconCosts + expenses
-
-  console.log('Total Costs Breakdown:', {
-    payroll,
-    subconCosts,
-    expenses,
-    total
-  })
-
-  return total
+  return payroll + subconCosts + expenses
 })
 
 // Total Profit (Sales - Costs which already includes payroll and expenses)
@@ -1697,26 +1408,22 @@ const totalRevenue = computed(() => {
   return totalSales.value
 })
 
+// Revenue is what CLIENTS pay us, so it uses client prices (price_snapshot /
+// price_per_unit are the worker & subcon PAY rates — those belong in sumCosts).
 const inHouseRevenue = computed(() => {
-  return filteredInHouseDeliveries.value.reduce((sum, d) => {
-    const price = d.price_snapshot ?? d.products?.price_per_unit ?? 0
-    return sum + (d.quantity || 0) * price
-  }, 0)
+  return sumSales(filteredInHouseDeliveries.value, clientPriceMap.value)
 })
 
 const subcontractorRevenue = computed(() => {
-  return filteredSubconDeliveries.value.reduce((sum, d) => {
-    const price = d.price_snapshot ?? 0
-    return sum + (d.quantity || 0) * price
-  }, 0)
+  return sumSales(filteredSubconDeliveries.value, clientPriceMap.value)
 })
 
 const singleWalledTotal = computed(() => {
-  const inHouse = filteredInHouseDeliveries.value
+  const inHouse = categorizedInHouseDeliveries.value
     .filter(d => d.products?.category === 'Single Walled')
     .reduce((sum, d) => sum + (d.quantity || 0), 0)
 
-  const subcon = filteredSubconDeliveries.value
+  const subcon = categorizedSubconDeliveries.value
     .filter(d => d.products?.category === 'Single Walled')
     .reduce((sum, d) => sum + (d.quantity || 0), 0)
 
@@ -1724,11 +1431,11 @@ const singleWalledTotal = computed(() => {
 })
 
 const doubleWalledTotal = computed(() => {
-  const inHouse = filteredInHouseDeliveries.value
+  const inHouse = categorizedInHouseDeliveries.value
     .filter(d => d.products?.category === 'Double Walled')
     .reduce((sum, d) => sum + (d.quantity || 0), 0)
 
-  const subcon = filteredSubconDeliveries.value
+  const subcon = categorizedSubconDeliveries.value
     .filter(d => d.products?.category === 'Double Walled')
     .reduce((sum, d) => sum + (d.quantity || 0), 0)
 
@@ -1811,7 +1518,9 @@ function toggleCategoryExpansion(categoryName) {
 function formatExpenseDate(dateStr) {
   if (!dateStr) return 'Unknown date'
 
-  const date = new Date(dateStr)
+  // Parse 'yyyy-MM-dd' as LOCAL midnight. `new Date('yyyy-MM-dd')` is UTC midnight,
+  // which in UTC+8 compares as the previous local day before 8 AM.
+  const date = new Date(String(dateStr).slice(0, 10) + 'T00:00:00')
   const today = new Date()
   const yesterday = new Date(today)
   yesterday.setDate(yesterday.getDate() - 1)
@@ -1855,6 +1564,9 @@ async function fetchAllTimeBalance() {
       const { data, error } = await supabase
         .from('transactions')
         .select('*')
+        // Unique ordering keeps pagination deterministic — without it, rows can
+        // duplicate or vanish across page boundaries and corrupt the balance.
+        .order('id', { ascending: true })
         .range(from, from + PAGE_SIZE - 1)
 
       if (error) {
@@ -1879,13 +1591,6 @@ async function fetchAllTimeBalance() {
 
     allTimeTopups.value = allTopups.reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0)
     allTimeExpenses.value = allOperationalExpenses.reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0)
-
-    console.log('💰 All-time balance (operational only, excl. Raw Materials):', {
-      totalTransactions: allTransactions.length,
-      topups: allTimeTopups.value,
-      operationalExpenses: allTimeExpenses.value,
-      balance: allTimeTopups.value - allTimeExpenses.value
-    })
   } catch (error) {
     console.error('Error fetching all-time balance:', error)
     allTimeTopups.value = 0
@@ -1896,19 +1601,12 @@ async function fetchAllTimeBalance() {
 // Fetch cash tracker data with comparisons (like AdminDashboard)
 async function fetchCashTrackerData(start, end, lastStart, lastEnd) {
   try {
-    console.log('🔄 Fetching cash tracker data for:', { start, end, lastStart, lastEnd })
-
     // Fetch current week transactions
     const { data: transactions, error } = await supabase
       .from('transactions')
       .select('*')
       .gte('date', start)
       .lte('date', end)
-
-    console.log('📊 Transactions fetched:', {
-      count: transactions?.length || 0,
-      transactions: transactions
-    })
 
     // Fetch last week transactions for comparison
     const { data: lastWeekTransactions, error: lastWeekError } = await supabase
@@ -1939,14 +1637,14 @@ async function fetchCashTrackerData(start, end, lastStart, lastEnd) {
     lastWeekExpenses.value = lastExpenses.reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0)
     lastWeekScrapRevenue.value = lastScrapTopups.reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0)
 
-    // Calculate percentage changes
-    if (lastWeekExpenses.value > 0) {
-      expensesPercentChange.value = Math.round(((totalWeeklyExpenses.value - lastWeekExpenses.value) / lastWeekExpenses.value) * 100)
-    }
+    // Calculate percentage changes (always assign so switching periods never shows a stale value)
+    expensesPercentChange.value = lastWeekExpenses.value > 0
+      ? Math.round(((totalWeeklyExpenses.value - lastWeekExpenses.value) / lastWeekExpenses.value) * 100)
+      : 0
 
-    if (lastWeekScrapRevenue.value > 0) {
-      scrapPercentChange.value = Math.round(((weeklyScrapRevenue.value - lastWeekScrapRevenue.value) / lastWeekScrapRevenue.value) * 100)
-    }
+    scrapPercentChange.value = lastWeekScrapRevenue.value > 0
+      ? Math.round(((weeklyScrapRevenue.value - lastWeekScrapRevenue.value) / lastWeekScrapRevenue.value) * 100)
+      : 0
 
     // Group expenses by category (like AdminDashboard)
     const categoryMap = {}
@@ -1962,21 +1660,6 @@ async function fetchCashTrackerData(start, end, lastStart, lastEnd) {
 
     expensesByCategory.value = categoryMap
 
-    console.log('💰 Cash tracker data with comparisons:', {
-      thisWeek: {
-        expenses: totalWeeklyExpenses.value,
-        scrap: weeklyScrapRevenue.value
-      },
-      lastWeek: {
-        expenses: lastWeekExpenses.value,
-        scrap: lastWeekScrapRevenue.value
-      },
-      changes: {
-        expensesPercent: expensesPercentChange.value,
-        scrapPercent: scrapPercentChange.value
-      }
-    })
-
   } catch (error) {
     console.error('Error fetching cash tracker data:', error)
     weeklyExpenses.value = []
@@ -1984,6 +1667,9 @@ async function fetchCashTrackerData(start, end, lastStart, lastEnd) {
     expensesByCategory.value = {}
     lastWeekExpenses.value = 0
     expensesPercentChange.value = 0
+    weeklyScrapRevenue.value = 0
+    lastWeekScrapRevenue.value = 0
+    scrapPercentChange.value = 0
   }
 }
 
@@ -2024,9 +1710,9 @@ const categoryBreakdownData = computed(() => {
 })
 
 const reportTitle = computed(() => {
-  if (level.value === 'weekly') return `${formatDate(weekStart.value)} to ${formatDate(weekEnd.value)}`
-  if (level.value === 'monthly') return ` ${formatDate(monthStart.value)} to ${formatDate(monthEnd.value)}`
-  return ` – ${formatDate(deliveryDate.value)}`
+  const { start, end } = dateRange.value
+  if (level.value === 'daily') return ` – ${formatDate(deliveryDate.value)}`
+  return `${formatDate(start)} to ${formatDate(end)}`
 })
 
 // Active workers and subcontractors count
@@ -2089,8 +1775,7 @@ function formatDateShort(date) {
 const pandiDeliveryRecords = computed(() => {
   const records = {}
 
-  filteredInHouseDeliveries.value
-    .filter(delivery => ['Single Walled', 'Double Walled'].includes(delivery.products?.category))
+  categorizedInHouseDeliveries.value
     .forEach(delivery => {
       const date = delivery.delivery_date
       if (!records[date]) {
@@ -2103,7 +1788,7 @@ const pandiDeliveryRecords = computed(() => {
       }
 
       const qty = delivery.quantity || 0
-      const price = delivery.price_snapshot ?? delivery.products?.price_per_unit ?? 0
+      const price = clientPriceMap.value[delivery.product_id] || 0
 
       if (delivery.products?.category === 'Single Walled') {
         records[date].single += qty
@@ -2121,8 +1806,7 @@ const pandiDeliveryRecords = computed(() => {
 const subconDeliveryRecords = computed(() => {
   const records = {}
 
-  filteredSubconDeliveries.value
-    .filter(delivery => ['Single Walled', 'Double Walled'].includes(delivery.products?.category))
+  categorizedSubconDeliveries.value
     .forEach(delivery => {
       const date = delivery.delivery_date
       if (!records[date]) {
@@ -2135,7 +1819,7 @@ const subconDeliveryRecords = computed(() => {
       }
 
       const qty = delivery.quantity || 0
-      const price = delivery.price_snapshot ?? 0
+      const price = clientPriceMap.value[delivery.product_id] || 0
 
       if (delivery.products?.category === 'Single Walled') {
         records[date].single += qty
@@ -2189,56 +1873,6 @@ const subcontractorBreakdown = computed(() => {
 const scrapRevenue = computed(() => {
   return weeklyScrapRevenue.value || 0
 })
-
-// Track scrap change percentage
-const scrapChange = ref(0)
-
-// Function to update scrap change
-async function updateScrapChange() {
-  try {
-    // Get previous period scrap revenue from transactions
-    const { start: lastStart, end: lastEnd } = getPreviousDateRange()
-
-    // Get previous period scrap transactions
-    const { data: prevScrapTopups } = await supabase
-      .from('transactions')
-      .select('amount')
-      .eq('type', 'topup')
-      .eq('category', 'Scrap')
-      .gte('date', lastStart)
-      .lte('date', lastEnd)
-
-    // Calculate previous period scrap revenue
-    const previousScrap = (prevScrapTopups || []).reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0)
-    const currentScrap = scrapRevenue.value
-
-    console.log('Scrap Revenue Change:', {
-      previousScrap,
-      currentScrap,
-      lastStart,
-      lastEnd,
-      previousTransactions: prevScrapTopups
-    })
-
-    // Calculate percentage change using the same logic as weeklyChange
-    if (previousScrap > 0) {
-      scrapChange.value = Math.round(((currentScrap - previousScrap) / previousScrap) * 100)
-    } else if (previousScrap === 0 && currentScrap > 0) {
-      scrapChange.value = 100
-    } else {
-      scrapChange.value = 0
-    }
-  } catch (error) {
-    console.error('Error updating scrap change:', error)
-    scrapChange.value = 0
-  }
-}
-
-// Call updateScrapChange when data changes
-watch([scrapRevenue, deliveryDate, level], updateScrapChange)
-
-// Initial update
-onMounted(updateScrapChange)
 
 // Payroll data using actual payout data
 const totalPayroll = computed(() => {
@@ -2529,8 +2163,8 @@ const copyShareableLink = async () => {
           expenses: weeklyExpenses.value,
           scrap_revenue: weeklyScrapRevenue.value,
           payroll_total: actualPayrollTotal.value,
-          week_start: weekStart.value.toISOString(),
-          week_end: weekEnd.value.toISOString(),
+          week_start: dateRange.value.start,
+          week_end: dateRange.value.end,
           // Add all the necessary data fields
           client_price_map: clientPriceMap.value,
           total_weekly_expenses: totalWeeklyExpenses.value,
@@ -2541,7 +2175,7 @@ const copyShareableLink = async () => {
           current_bodega_stock: currentBodegaStock.value
         },
         created_at: new Date().toISOString(),
-        created_by: userStore.user?.id || null || null
+        created_by: null
       })
 
     if (error) throw error
@@ -2563,13 +2197,13 @@ const copyShareableLink = async () => {
 
 // In-house vs Subcon Comparison
 const inHouseSingleWalled = computed(() => {
-  return filteredInHouseDeliveries.value
+  return categorizedInHouseDeliveries.value
     .filter(d => d.products?.category === 'Single Walled')
     .reduce((sum, d) => sum + (d.quantity || 0), 0)
 })
 
 const inHouseDoubleWalled = computed(() => {
-  return filteredInHouseDeliveries.value
+  return categorizedInHouseDeliveries.value
     .filter(d => d.products?.category === 'Double Walled')
     .reduce((sum, d) => sum + (d.quantity || 0), 0)
 })
@@ -2579,13 +2213,13 @@ const inHouseTotal = computed(() => {
 })
 
 const subconSingleWalled = computed(() => {
-  return filteredSubconDeliveries.value
+  return categorizedSubconDeliveries.value
     .filter(d => d.products?.category === 'Single Walled')
     .reduce((sum, d) => sum + (d.quantity || 0), 0)
 })
 
 const subconDoubleWalled = computed(() => {
-  return filteredSubconDeliveries.value
+  return categorizedSubconDeliveries.value
     .filter(d => d.products?.category === 'Double Walled')
     .reduce((sum, d) => sum + (d.quantity || 0), 0)
 })

@@ -4,15 +4,15 @@
       <div class="min-h-screen text-white p-6">
         <!-- Header -->
         <div class="flex justify-between items-center mb-6">
-          <div class="text-2xl font-bold tracking-tight">👑 Admin Panel</div>
-          <p class="text-sm text-white/60">Welcome back, Admin Jayson</p>
+          <h1 class="text-2xl font-bold tracking-tight">👑 Admin Panel</h1>
+          <p class="text-sm text-white/60">Welcome back, Admin</p>
         </div>
         <!-- View Type and Date Navigation -->
         <div class="flex flex-col sm:flex-row sm:items-center gap-2 mb-6">
           <!-- View Type Selector -->
           <div class="flex gap-2 mb-4">
-            <button v-for="view in ['weekly', 'monthly']" :key="view" :class="[
-              'px-4 py-2 rounded-full text-sm font-medium transition-all',
+            <button v-for="view in ['weekly', 'monthly']" :key="view" type="button" :class="[
+              'px-4 py-2 rounded-full text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-400',
               viewType === view
                 ? 'bg-orange-500 text-white'
                 : 'bg-white/10 text-white/60 hover:bg-white/20'
@@ -22,12 +22,12 @@
           </div>
 
           <div class="mt-4 flex flex-col sm:flex-row sm:items-center gap-4">
-            <label class="text-sm text-white/60">
+            <label class="text-sm text-white/60" :for="viewType === 'weekly' ? 'week-ending' : 'month-select'">
               {{ viewType === 'weekly' ? '📅 Select Week Ending (Saturday):' : '📊 Select Month:' }}
             </label>
-            <input v-if="viewType === 'weekly'" type="date" v-model="selectedSaturday"
+            <input v-if="viewType === 'weekly'" id="week-ending" type="date" v-model="selectedSaturday"
               class="bg-gray-800 text-white text-sm p-2 rounded border border-white/10" @change="snapToSaturday" />
-            <input v-else type="month" v-model="selectedMonth"
+            <input v-else id="month-select" type="month" v-model="selectedMonth"
               class="bg-gray-800 text-white text-sm p-2 rounded border border-white/10" />
           </div>
 
@@ -63,8 +63,8 @@
 
               <!-- Segmented Buttons -->
               <div class="flex gap-1 text-xs">
-                <button v-for="type in ['all', 'inhouse', 'subcon']" :key="type" @click="salesView = type" :class="[
-                  'px-2 py-1 rounded-full font-semibold transition',
+                <button v-for="type in ['all', 'inhouse', 'subcon']" :key="type" type="button" @click="salesView = type" :class="[
+                  'px-2 py-1 rounded-full font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-green-400',
                   salesView === type
                     ? 'bg-green-600 text-white'
                     : 'bg-white/10 text-white/60 hover:bg-white/20'
@@ -78,7 +78,7 @@
             <div class="grid grid-cols-3 gap-2 text-center">
               <div>
                 <p class="text-xs text-white/60 uppercase">Sales</p>
-                <p class="font-bold text-green-400 break-words" :class="{
+                <p class="font-bold text-green-400 break-words tabular-nums" :class="{
                   'text-lg': (grossSalesTotal[salesView] || 0).toLocaleString().length <= 8,
                   'text-base': (grossSalesTotal[salesView] || 0).toLocaleString().length > 8 && (grossSalesTotal[salesView] || 0).toLocaleString().length <= 11,
                   'text-sm': (grossSalesTotal[salesView] || 0).toLocaleString().length > 11
@@ -88,7 +88,7 @@
               </div>
               <div>
                 <p class="text-xs text-white/60 uppercase">Cost</p>
-                <p class="font-bold text-red-400 break-words" :class="{
+                <p class="font-bold text-red-400 break-words tabular-nums" :class="{
                   'text-lg': (((grossCostTotal[salesView] || 0) - inhouseLaborCost + computedTotalPayroll).toLocaleString().length <= 8),
                   'text-base': (((grossCostTotal[salesView] || 0) - inhouseLaborCost + computedTotalPayroll).toLocaleString().length > 8 && ((grossCostTotal[salesView] || 0) - inhouseLaborCost + computedTotalPayroll).toLocaleString().length <= 11),
                   'text-sm': (((grossCostTotal[salesView] || 0) - inhouseLaborCost + computedTotalPayroll).toLocaleString().length > 11)
@@ -98,7 +98,7 @@
               </div>
               <div>
                 <p class="text-xs text-white/60 uppercase">Profit</p>
-                <p class="font-bold break-words whitespace-nowrap" :class="[
+                <p class="font-bold break-words whitespace-nowrap tabular-nums" :class="[
                   ((profitTotal[salesView] || 0) + inhouseLaborCost - computedTotalPayroll) >= 0 ? 'text-green-400' : 'text-red-400',
                   {
                     'text-lg': (((profitTotal[salesView] || 0) + inhouseLaborCost - computedTotalPayroll).toLocaleString().length <= 7),
@@ -142,7 +142,7 @@
           </div>
           <div class="bg-white/10 rounded-xl p-4 shadow">
             <h2 class="text-sm font-medium text-white/70">Deliveries This {{ viewType === 'weekly' ? 'Week' : 'Month' }}</h2>
-            <p class="text-3xl font-bold text-green-400 mt-2">{{ deliveriesCount }} pcs</p>
+            <p class="text-3xl font-bold text-green-400 mt-2 tabular-nums">{{ deliveriesCount }} pcs</p>
             <p class="text-xs mt-1" :class="{
               'text-green-400': deliveriesPercentChange > 0,
               'text-red-400': deliveriesPercentChange < 0,
@@ -162,13 +162,13 @@
 
           <div class="bg-white/10 rounded-xl p-4 shadow">
             <h2 class="text-sm font-medium text-white/70">Total Savings of Employees</h2>
-            <p class="text-3xl font-bold text-blue-400 mt-2">₱{{ activeEmployees }}</p>
+            <p class="text-3xl font-bold text-blue-400 mt-2 tabular-nums">₱{{ totalEmployeeSavings.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 }) }}</p>
             <p class="text-xs text-white/40 mt-1">Accumulated from savings table</p>
           </div>
 
           <div class="bg-white/10 rounded-xl p-4 shadow">
             <h2 class="text-sm font-medium text-white/70">Payroll to be Paid This {{ viewType === 'weekly' ? 'Week' : 'Month' }}</h2>
-            <p class="text-3xl font-bold text-red-400 mt-2">₱{{ computedTotalPayroll.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}</p>
+            <p class="text-3xl font-bold text-red-400 mt-2 tabular-nums">₱{{ computedTotalPayroll.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}</p>
             <p class="text-xs text-white/40 mt-1">From payout breakdown below</p>
           </div>
 
@@ -179,7 +179,7 @@
             <h2 class="text-sm font-medium text-white/70">💸 {{ viewType === 'weekly' ? 'Weekly' : 'Monthly' }} Operational Expenses</h2>
 
             <div class="text-center">
-              <p class="text-3xl font-bold text-red-400">
+              <p class="text-3xl font-bold text-red-400 tabular-nums">
                 ₱{{ (operationalExpenses || 0).toLocaleString() }}
               </p>
               <p class="text-xs text-white/40 mt-1">
@@ -206,7 +206,7 @@
             <h2 class="text-sm font-medium text-white/70">🏗️ {{ viewType === 'weekly' ? 'Weekly' : 'Monthly' }} Raw Materials</h2>
 
             <div class="text-center">
-              <p class="text-3xl font-bold text-blue-400">
+              <p class="text-3xl font-bold text-blue-400 tabular-nums">
                 ₱{{ (rawMaterialsExpenses || 0).toLocaleString() }}
               </p>
               <p class="text-xs text-white/40 mt-1">
@@ -233,7 +233,7 @@
             <h2 class="text-sm font-medium text-white/70">♻️ Scrap Revenue</h2>
 
             <div class="text-center">
-              <p class="text-3xl font-bold text-green-400">
+              <p class="text-3xl font-bold text-green-400 tabular-nums">
                 ₱{{ (weeklyScrapRevenue || 0).toLocaleString() }}
               </p>
               <p class="text-xs mt-1" :class="{
@@ -257,7 +257,7 @@
             <h2 class="text-sm font-medium text-white/70">🚛 {{ viewType === 'weekly' ? 'Weekly' : 'Monthly' }} Subcon Expense</h2>
 
             <div class="text-center">
-              <p class="text-3xl font-bold text-orange-400">
+              <p class="text-3xl font-bold text-orange-400 tabular-nums">
                 ₱{{ (grossCostTotal.subcon || 0).toLocaleString() }}
               </p>
               <p class="text-xs text-white/40 mt-1">
@@ -278,13 +278,13 @@
           <h3 class="text-lg font-semibold text-red-300 mb-4">💸 {{ viewType === 'weekly' ? 'Weekly' : 'Monthly' }} Operational Expense Breakdown</h3>
 
           <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div v-for="[name, category] in Object.entries(operationalByCategory)" :key="name"
-              @click="toggleCategoryExpansion(name)"
-              class="bg-white/5 rounded-lg p-4 border border-white/10 cursor-pointer hover:bg-white/10 transition-colors">
+            <button v-for="[name, category] in Object.entries(operationalByCategory)" :key="name" type="button"
+              @click="toggleCategoryExpansion(name)" :aria-expanded="expandedCategories.has(name)"
+              class="block w-full text-left bg-white/5 rounded-lg p-4 border border-white/10 cursor-pointer hover:bg-white/10 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400">
               <div class="flex justify-between items-center mb-2">
                 <h4 class="font-medium text-white/90 flex items-center gap-2">
                   {{ name }}
-                  <svg v-if="category.items.length > 3" :class="['w-4 h-4 text-white/50 transition-transform',
+                  <svg v-if="category.items.length > 3" aria-hidden="true" :class="['w-4 h-4 text-white/50 motion-safe:transition-transform',
                     expandedCategories.has(name) ? 'rotate-180' : '']" fill="none" stroke="currentColor"
                     viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
@@ -312,14 +312,14 @@
                 </div>
                 <div v-if="category.items.length > 3 && !expandedCategories.has(name)"
                   class="text-xs text-white/40 text-center hover:text-white/60 transition-colors">
-                  +{{ category.items.length - 3 }} more... (click to expand)
+                  +{{ category.items.length - 3 }} more… (click to expand)
                 </div>
                 <div v-if="category.items.length > 3 && expandedCategories.has(name)"
                   class="text-xs text-white/40 text-center hover:text-white/60 transition-colors">
                   Click to collapse
                 </div>
               </div>
-            </div>
+            </button>
           </div>
 
           <!-- Total Summary -->
@@ -335,13 +335,13 @@
           <p class="text-xs text-white/50 mb-4">Grouped by supplier/material description</p>
 
           <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div v-for="[description, group] in Object.entries(rawMaterialsByCategory)" :key="description"
-              @click="toggleCategoryExpansion(description)"
-              class="bg-white/5 rounded-lg p-4 border border-blue-500/20 cursor-pointer hover:bg-white/10 transition-colors">
+            <button v-for="[description, group] in Object.entries(rawMaterialsByCategory)" :key="description" type="button"
+              @click="toggleCategoryExpansion(description)" :aria-expanded="expandedCategories.has(description)"
+              class="block w-full text-left bg-white/5 rounded-lg p-4 border border-blue-500/20 cursor-pointer hover:bg-white/10 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
               <div class="flex justify-between items-center mb-2">
                 <h4 class="font-medium text-white/90 flex items-center gap-2">
                   {{ description }}
-                  <svg v-if="group.items.length > 1" :class="['w-4 h-4 text-white/50 transition-transform',
+                  <svg v-if="group.items.length > 1" aria-hidden="true" :class="['w-4 h-4 text-white/50 motion-safe:transition-transform',
                     expandedCategories.has(description) ? 'rotate-180' : '']" fill="none" stroke="currentColor"
                     viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
@@ -366,14 +366,14 @@
                 </div>
                 <div v-if="group.items.length > 3 && !expandedCategories.has(description)"
                   class="text-xs text-white/40 text-center hover:text-white/60 transition-colors">
-                  +{{ group.items.length - 3 }} more... (click to expand)
+                  +{{ group.items.length - 3 }} more… (click to expand)
                 </div>
                 <div v-if="group.items.length > 3 && expandedCategories.has(description)"
                   class="text-xs text-white/40 text-center hover:text-white/60 transition-colors">
                   Click to collapse
                 </div>
               </div>
-            </div>
+            </button>
           </div>
 
           <!-- Total Summary -->
@@ -405,13 +405,13 @@
               <!-- Group A -->
               <div class="bg-blue-500/10 rounded-lg p-3 border border-blue-500/20">
                 <div class="flex items-center justify-between mb-2">
-                  <input v-model="groupAName" type="text" placeholder="Group A Name"
-                    class="bg-transparent text-blue-300 font-medium text-sm border-none focus:outline-none focus:ring-0 w-full">
+                  <input v-model="groupAName" type="text" placeholder="Group A Name" aria-label="Group A name"
+                    class="bg-transparent text-blue-300 font-medium text-sm border-none focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-400 rounded w-full">
                   <span class="text-xs text-blue-400 whitespace-nowrap ml-2">{{ groupAEmployees.length }} selected</span>
                 </div>
                 <div class="flex flex-wrap gap-1 max-h-32 overflow-y-auto">
                   <label v-for="emp in availableEmployees" :key="'a-' + emp.id"
-                    class="inline-flex items-center gap-1.5 px-2 py-1 rounded text-xs cursor-pointer transition-colors"
+                    class="inline-flex items-center gap-1.5 px-2 py-1 rounded text-xs cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-blue-400"
                     :class="groupAEmployees.includes(emp.id) ? 'bg-blue-500/30 text-blue-200' : 'bg-white/5 text-white/60 hover:bg-white/10'">
                     <input type="checkbox"
                       :checked="groupAEmployees.includes(emp.id)"
@@ -425,13 +425,13 @@
               <!-- Group B -->
               <div class="bg-purple-500/10 rounded-lg p-3 border border-purple-500/20">
                 <div class="flex items-center justify-between mb-2">
-                  <input v-model="groupBName" type="text" placeholder="Group B Name"
-                    class="bg-transparent text-purple-300 font-medium text-sm border-none focus:outline-none focus:ring-0 w-full">
+                  <input v-model="groupBName" type="text" placeholder="Group B Name" aria-label="Group B name"
+                    class="bg-transparent text-purple-300 font-medium text-sm border-none focus:outline-none focus-visible:ring-1 focus-visible:ring-purple-400 rounded w-full">
                   <span class="text-xs text-purple-400 whitespace-nowrap ml-2">{{ groupBEmployees.length }} selected</span>
                 </div>
                 <div class="flex flex-wrap gap-1 max-h-32 overflow-y-auto">
                   <label v-for="emp in availableEmployees" :key="'b-' + emp.id"
-                    class="inline-flex items-center gap-1.5 px-2 py-1 rounded text-xs cursor-pointer transition-colors"
+                    class="inline-flex items-center gap-1.5 px-2 py-1 rounded text-xs cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-purple-400"
                     :class="groupBEmployees.includes(emp.id) ? 'bg-purple-500/30 text-purple-200' : 'bg-white/5 text-white/60 hover:bg-white/10'">
                     <input type="checkbox"
                       :checked="groupBEmployees.includes(emp.id)"
@@ -490,7 +490,7 @@
 
         <!-- Desktop Table (only visible on md and up) - Single Table (default) -->
         <div v-if="!splitTableEnabled" class="hidden md:block overflow-x-auto">
-          <table class="min-w-full text-sm text-white/80 table-auto">
+          <table class="min-w-full text-sm text-white/80 table-auto tabular-nums">
             <thead class="border-b border-white/10">
               <tr>
                 <th class="text-left py-2 pr-4">Name</th>
@@ -506,10 +506,14 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="person in filteredPayoutBreakdown" :key="person.name"
+              <tr v-for="person in filteredPayoutBreakdown" :key="person.name" tabindex="0"
                 @click="$router.push(`/payout/${person.id}?week=${selectedSaturday}`)"
-                class="border-b border-white/5 hover:bg-white/5 cursor-pointer transition-colors">
-                <td class="py-2 pr-4 font-medium">{{ person.name }}</td>
+                @keydown.enter="$router.push(`/payout/${person.id}?week=${selectedSaturday}`)"
+                class="border-b border-white/5 hover:bg-white/5 cursor-pointer transition-colors focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-green-400">
+                <td class="py-2 pr-4 font-medium">
+                  <router-link :to="`/payout/${person.id}?week=${selectedSaturday}`" class="hover:underline"
+                    @click.stop>{{ person.name }}</router-link>
+                </td>
                 <td class="py-2 pr-4">{{ person.gross || '' }}</td>
                 <td class="py-2 pr-4">{{ person.cashAdvance || '' }}</td>
                 <td class="py-2 pr-4">{{ person.savings || '' }}</td>
@@ -544,7 +548,7 @@
           <div v-if="groupAEmployees.length > 0" class="bg-blue-500/5 rounded-xl p-4 border border-blue-500/20">
             <h4 class="text-lg font-semibold text-blue-300 mb-4">{{ groupAName || 'Group A' }}</h4>
             <div class="overflow-x-auto">
-              <table class="min-w-full text-sm text-white/80 table-auto">
+              <table class="min-w-full text-sm text-white/80 table-auto tabular-nums">
                 <thead class="border-b border-blue-500/20">
                   <tr>
                     <th class="text-left py-2 pr-4">Name</th>
@@ -560,10 +564,14 @@
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="person in groupAPayoutBreakdown" :key="'a-' + person.name"
+                  <tr v-for="person in groupAPayoutBreakdown" :key="'a-' + person.name" tabindex="0"
                     @click="$router.push(`/payout/${person.id}?week=${selectedSaturday}`)"
-                    class="border-b border-blue-500/10 hover:bg-blue-500/10 cursor-pointer transition-colors">
-                    <td class="py-2 pr-4 font-medium">{{ person.name }}</td>
+                    @keydown.enter="$router.push(`/payout/${person.id}?week=${selectedSaturday}`)"
+                    class="border-b border-blue-500/10 hover:bg-blue-500/10 cursor-pointer transition-colors focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-400">
+                    <td class="py-2 pr-4 font-medium">
+                      <router-link :to="`/payout/${person.id}?week=${selectedSaturday}`" class="hover:underline"
+                        @click.stop>{{ person.name }}</router-link>
+                    </td>
                     <td class="py-2 pr-4">{{ person.gross || '' }}</td>
                     <td class="py-2 pr-4">{{ person.cashAdvance || '' }}</td>
                     <td class="py-2 pr-4">{{ person.savings || '' }}</td>
@@ -597,7 +605,7 @@
           <div v-if="groupBEmployees.length > 0" class="bg-purple-500/5 rounded-xl p-4 border border-purple-500/20">
             <h4 class="text-lg font-semibold text-purple-300 mb-4">{{ groupBName || 'Group B' }}</h4>
             <div class="overflow-x-auto">
-              <table class="min-w-full text-sm text-white/80 table-auto">
+              <table class="min-w-full text-sm text-white/80 table-auto tabular-nums">
                 <thead class="border-b border-purple-500/20">
                   <tr>
                     <th class="text-left py-2 pr-4">Name</th>
@@ -613,10 +621,14 @@
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="person in groupBPayoutBreakdown" :key="'b-' + person.name"
+                  <tr v-for="person in groupBPayoutBreakdown" :key="'b-' + person.name" tabindex="0"
                     @click="$router.push(`/payout/${person.id}?week=${selectedSaturday}`)"
-                    class="border-b border-purple-500/10 hover:bg-purple-500/10 cursor-pointer transition-colors">
-                    <td class="py-2 pr-4 font-medium">{{ person.name }}</td>
+                    @keydown.enter="$router.push(`/payout/${person.id}?week=${selectedSaturday}`)"
+                    class="border-b border-purple-500/10 hover:bg-purple-500/10 cursor-pointer transition-colors focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-purple-400">
+                    <td class="py-2 pr-4 font-medium">
+                      <router-link :to="`/payout/${person.id}?week=${selectedSaturday}`" class="hover:underline"
+                        @click.stop>{{ person.name }}</router-link>
+                    </td>
                     <td class="py-2 pr-4">{{ person.gross || '' }}</td>
                     <td class="py-2 pr-4">{{ person.cashAdvance || '' }}</td>
                     <td class="py-2 pr-4">{{ person.savings || '' }}</td>
@@ -659,21 +671,26 @@
       </div>
     </template>
     <template #fallback>
-      <div class="text-white text-center py-20">Loading dashboard...</div>
+      <div class="text-white text-center py-20">Loading dashboard…</div>
     </template>
   </Suspense>
 </template>
 
 <script setup>
 import { ref, computed, watch, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { supabase } from '@/lib/supabase'
+import { localToday, weekRange, monthRange } from '@/lib/dateRanges'
 
-const selectedSaturday = ref(new Date().toISOString().split('T')[0])
-const selectedMonth = ref(new Date().toISOString().slice(0, 7)) // YYYY-MM format
+const route = useRoute()
+const router = useRouter()
+
+const selectedSaturday = ref(localToday())
+const selectedMonth = ref(localToday().slice(0, 7)) // YYYY-MM format
 const viewType = ref('weekly') // 'weekly' or 'monthly'
 const loading = ref(false)
 const deliveriesCount = ref(0)
-const activeEmployees = ref(0)
+const totalEmployeeSavings = ref(0) // All-time accumulated savings across all employees
 const totalSalaries = ref(0)
 const deliveriesByCategory = ref({ singleWall: 0, doubleWall: 0 })
 const deliveriesPercentChange = ref(0)
@@ -690,6 +707,63 @@ const grossCostTotal = ref({ all: 0, inhouse: 0, subcon: 0 })
 const profitTotal = ref({ all: 0, inhouse: 0, subcon: 0 })
 const salesView = ref('all') // 'all', 'inhouse', 'subcon'
 const inhouseLaborCost = ref(0) // Labor cost from in-house deliveries (qty × price_per_unit)
+
+// --- Shareable URL state -----------------------------------------------------
+// ?view=weekly|monthly, ?week=yyyy-MM-dd, ?month=yyyy-MM, ?sales=all|inhouse|subcon
+// Params matching the defaults are omitted to keep URLs clean.
+const VIEW_TYPES = ['weekly', 'monthly']
+const SALES_VIEWS = ['all', 'inhouse', 'subcon']
+const DEFAULT_VIEW_TYPE = 'weekly'
+const DEFAULT_SALES_VIEW = 'all'
+const defaultSaturday = weekRange(localToday()).saturday
+const defaultMonth = localToday().slice(0, 7)
+
+// Read once at setup — the refs drive all state from here on, so no route watcher.
+function initFromQuery() {
+  const q = route.query
+  const view = Array.isArray(q.view) ? q.view[0] : q.view
+  const week = Array.isArray(q.week) ? q.week[0] : q.week
+  const month = Array.isArray(q.month) ? q.month[0] : q.month
+  const sales = Array.isArray(q.sales) ? q.sales[0] : q.sales
+
+  if (VIEW_TYPES.includes(view)) viewType.value = view
+  if (typeof week === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(week)) {
+    selectedSaturday.value = weekRange(week).saturday
+  }
+  if (typeof month === 'string' && /^\d{4}-\d{2}$/.test(month)) {
+    selectedMonth.value = month
+  }
+  if (SALES_VIEWS.includes(sales)) salesView.value = sales
+}
+
+function syncQuery() {
+  const query = { ...route.query }
+
+  if (viewType.value === DEFAULT_VIEW_TYPE) delete query.view
+  else query.view = viewType.value
+
+  if (viewType.value === 'weekly' && selectedSaturday.value !== defaultSaturday) {
+    query.week = selectedSaturday.value
+  } else {
+    delete query.week
+  }
+
+  if (viewType.value === 'monthly' && selectedMonth.value !== defaultMonth) {
+    query.month = selectedMonth.value
+  } else {
+    delete query.month
+  }
+
+  if (salesView.value === DEFAULT_SALES_VIEW) delete query.sales
+  else query.sales = salesView.value
+
+  // Skip no-op navigations (Vue Router rejects duplicate locations).
+  const norm = (q) => JSON.stringify(Object.keys(q).sort().map(k => [k, q[k]]))
+  if (norm(query) === norm(route.query)) return
+  router.replace({ query }).catch(() => {})
+}
+
+initFromQuery()
 
 // Computed: Total payroll from breakdown (net - what workers receive)
 const computedTotalPayroll = computed(() => {
@@ -852,83 +926,18 @@ function totalColumnForGroup(group, key) {
 }
 
 function snapToSaturday() {
-  const selected = new Date(selectedSaturday.value)
-  const offset = (6 - selected.getDay() + 7) % 7
-  selected.setDate(selected.getDate() + offset)
-  selectedSaturday.value = formatDate(selected)
+  selectedSaturday.value = weekRange(selectedSaturday.value).saturday
 }
 
 function getRange() {
   if (viewType.value === 'monthly') {
-    // Monthly range calculation
-    const [year, month] = selectedMonth.value.split('-').map(Number);
-    const currentMonthStart = new Date(year, month - 1, 1);
-    const currentMonthEnd = new Date(year, month, 0); // Last day of current month
-    
-    // Previous month for comparison
-    const prevMonthStart = new Date(year, month - 2, 1);
-    const prevMonthEnd = new Date(year, month - 1, 0); // Last day of previous month
-
-    return {
-      start: formatDate(currentMonthStart),
-      end: formatDate(currentMonthEnd),
-      lastStart: formatDate(prevMonthStart),
-      lastEnd: formatDate(prevMonthEnd)
-    };
-  } else {
-    // Weekly range calculation (existing logic)
-    const today = new Date(selectedSaturday.value);
-    today.setHours(0, 0, 0, 0);
-
-    if (isNaN(today.getTime())) {
-      console.error('Invalid date:', selectedSaturday.value);
-      return {
-        start: '',
-        end: '',
-        lastStart: '',
-        lastEnd: ''
-      };
-    }
-
-    const saturday = calculateSaturday(today);
-    const startOfWeek = calculateStartOfWeek(saturday);
-    const lastSaturday = calculateLastSaturday(saturday);
-    const lastStartOfWeek = calculateStartOfWeek(lastSaturday);
-
-    return {
-      start: formatDate(startOfWeek),
-      end: formatDate(saturday),
-      lastStart: formatDate(lastStartOfWeek),
-      lastEnd: formatDate(lastSaturday)
-    };
+    const { start, end, prevStart, prevEnd } = monthRange(selectedMonth.value)
+    return { start, end, lastStart: prevStart, lastEnd: prevEnd }
   }
-}
 
-// Returns the Saturday of the week for a given date
-function calculateSaturday(date) {
-  const d = new Date(date);
-  const day = d.getDay();
-  // Saturday is 6
-  const diff = 6 - day;
-  d.setDate(d.getDate() + diff);
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
-
-function calculateStartOfWeek(saturday) {
-  const startOfWeek = new Date(saturday);
-  startOfWeek.setDate(saturday.getDate() - 6);
-  return startOfWeek;
-}
-
-function calculateLastSaturday(saturday) {
-  const lastSaturday = new Date(saturday);
-  lastSaturday.setDate(saturday.getDate() - 7);
-  return lastSaturday;
-}
-
-function formatDate(date) {
-  return date.toISOString().split('T')[0];
+  // Weekly: the payroll week ending on the selected Saturday S is [S-7 .. S-1]
+  const { start, end, prevStart, prevEnd } = weekRange(selectedSaturday.value)
+  return { start, end, lastStart: prevStart, lastEnd: prevEnd }
 }
 
 function totalColumn(key) {
@@ -952,7 +961,9 @@ function toggleCategoryExpansion(categoryName) {
 function formatExpenseDate(dateStr) {
   if (!dateStr) return 'Unknown date'
 
-  const date = new Date(dateStr)
+  // Parse 'yyyy-MM-dd' as LOCAL midnight. `new Date('yyyy-MM-dd')` is UTC midnight,
+  // which in UTC+8 compares as the previous local day before 8 AM.
+  const date = new Date(String(dateStr).slice(0, 10) + 'T00:00:00')
   const today = new Date()
   const yesterday = new Date(today)
   yesterday.setDate(yesterday.getDate() - 1)
@@ -1005,8 +1016,6 @@ function sumCosts(rows = [], type = 'inhouse') {
 
 async function fetchCashTrackerData(start, end, lastStart, lastEnd) {
   try {
-    console.log('🔄 Fetching cash tracker data for:', { start, end, lastStart, lastEnd })
-
     // Fetch current week transactions
     const { data: transactions, error } = await supabase
       .from('transactions')
@@ -1048,14 +1057,14 @@ async function fetchCashTrackerData(start, end, lastStart, lastEnd) {
     lastWeekExpenses.value = lastExpenses.reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0)
     lastWeekScrapRevenue.value = lastScrapTopups.reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0)
 
-    // Calculate percentage changes
-    if (lastWeekExpenses.value > 0) {
-      expensesPercentChange.value = Math.round(((totalWeeklyExpenses.value - lastWeekExpenses.value) / lastWeekExpenses.value) * 100)
-    }
+    // Calculate percentage changes (always assign so switching periods never shows a stale value)
+    expensesPercentChange.value = lastWeekExpenses.value > 0
+      ? Math.round(((totalWeeklyExpenses.value - lastWeekExpenses.value) / lastWeekExpenses.value) * 100)
+      : 0
 
-    if (lastWeekScrapRevenue.value > 0) {
-      scrapPercentChange.value = Math.round(((weeklyScrapRevenue.value - lastWeekScrapRevenue.value) / lastWeekScrapRevenue.value) * 100)
-    }
+    scrapPercentChange.value = lastWeekScrapRevenue.value > 0
+      ? Math.round(((weeklyScrapRevenue.value - lastWeekScrapRevenue.value) / lastWeekScrapRevenue.value) * 100)
+      : 0
 
     // Group expenses by category
     const categoryMap = {}
@@ -1071,21 +1080,6 @@ async function fetchCashTrackerData(start, end, lastStart, lastEnd) {
 
     expensesByCategory.value = categoryMap
 
-    console.log('💰 Cash tracker data with comparisons:', {
-      thisWeek: {
-        expenses: totalWeeklyExpenses.value,
-        scrap: weeklyScrapRevenue.value
-      },
-      lastWeek: {
-        expenses: lastWeekExpenses.value,
-        scrap: lastWeekScrapRevenue.value
-      },
-      changes: {
-        expensesPercent: expensesPercentChange.value,
-        scrapPercent: scrapPercentChange.value
-      }
-    })
-
   } catch (error) {
     console.error('Error fetching cash tracker data:', error)
     weeklyExpenses.value = []
@@ -1097,6 +1091,34 @@ async function fetchCashTrackerData(start, end, lastStart, lastEnd) {
     expensesPercentChange.value = 0
     scrapPercentChange.value = 0
   }
+}
+
+// Sum the whole savings table, paginating past Supabase's 1000-row cap.
+async function fetchAllTimeSavings() {
+  const PAGE_SIZE = 1000
+  let total = 0
+  let from = 0
+
+  while (true) {
+    const { data, error } = await supabase
+      .from('savings')
+      .select('amount')
+      .range(from, from + PAGE_SIZE - 1)
+
+    if (error) {
+      console.error('Savings fetch error:', error)
+      return total
+    }
+
+    if (!data || data.length === 0) break
+
+    total += data.reduce((sum, s) => sum + (parseFloat(s.amount) || 0), 0)
+    from += PAGE_SIZE
+
+    if (data.length < PAGE_SIZE) break
+  }
+
+  return total
 }
 
 async function fetchKPIs() {
@@ -1145,21 +1167,12 @@ async function fetchKPIs() {
     if (category === 'Double Walled') lastDoubleWall += qty
   }
   const lastTotal = lastSingleWall + lastDoubleWall
-  if (lastTotal > 0) {
-    deliveriesPercentChange.value = Math.round(((deliveriesCount.value - lastTotal) / lastTotal) * 100)
-    console.log('📊 Delivery Change Calculation:', {
-      thisWeek: deliveriesCount.value,
-      lastWeek: lastTotal,
-      difference: deliveriesCount.value - lastTotal,
-      percentage: deliveriesPercentChange.value
-    })
-  }
+  // Always assign so switching periods never shows a stale value
+  deliveriesPercentChange.value = lastTotal > 0
+    ? Math.round(((deliveriesCount.value - lastTotal) / lastTotal) * 100)
+    : 0
 
-  const { data: savingsSum } = await supabase.from('savings').select('amount')
-  activeEmployees.value = savingsSum
-    ? savingsSum.reduce((sum, s) => sum + (parseFloat(s.amount) || 0), 0)
-      .toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })
-    : '0.00'
+  totalEmployeeSavings.value = await fetchAllTimeSavings()
 
   const { data: payouts } = await supabase.from('payouts')
     .select('net_total')
@@ -1191,18 +1204,6 @@ async function fetchKPIs() {
 
   if (error) console.error('Supabase error:', error)
 
-  const { data: savingsData } = await supabase
-    .from('savings')
-    .select('worker_id, amount')
-    .gte('week_start', start)
-    .lte('week_start', end)
-
-  const savingsMap = {}
-  savingsData?.forEach(s => {
-    const amount = parseFloat(s.amount) || 0
-    savingsMap[s.worker_id] = (savingsMap[s.worker_id] || 0) + amount
-  })
-
   // Group payouts by employee to handle multiple payouts in the same week
   const employeePayouts = {}
   payoutsThisWeek?.forEach(p => {
@@ -1212,7 +1213,7 @@ async function fetchKPIs() {
         name: p.workers?.name || '—',
         gross: 0,
         cashAdvance: 0,
-        savings: savingsMap[p.employee_id] || 0,
+        savings: 0,
         contributions: 0,
         deductibles: 0,
         commission: 0,
@@ -1228,6 +1229,8 @@ async function fetchKPIs() {
 
     employeePayouts[p.employee_id].gross += (p.gross_income || 0)
     employeePayouts[p.employee_id].cashAdvance += parseFloat(d.cash_advance || 0)
+    // Canonical savings source: the payout's deductions JSONB (matches ExecutiveDashboard)
+    employeePayouts[p.employee_id].savings += parseFloat(d.savings || 0)
     employeePayouts[p.employee_id].contributions += parseFloat(d.sss || 0)
     employeePayouts[p.employee_id].deductibles += parseFloat(d.loan || 0)
     employeePayouts[p.employee_id].commission += Object.values(c).reduce((sum, val) => {
@@ -1322,12 +1325,6 @@ async function fetchKPIs() {
         inhouse: grossSalesTotal.value.inhouse - grossCostTotal.value.inhouse,
         subcon: grossSalesTotal.value.subcon - grossCostTotal.value.subcon
       }
-
-      console.log('💰 Financial data calculated:', {
-        sales: grossSalesTotal.value,
-        costs: grossCostTotal.value,
-        profit: profitTotal.value
-      })
     }
   }
 
@@ -1338,18 +1335,25 @@ async function fetchKPIs() {
 watch(selectedSaturday, async () => {
   if (viewType.value === 'weekly') {
     snapToSaturday()
+    syncQuery()
     await fetchKPIs()
   }
 })
 
 watch(selectedMonth, async () => {
   if (viewType.value === 'monthly') {
+    syncQuery()
     await fetchKPIs()
   }
 })
 
 watch(viewType, async () => {
+  syncQuery()
   await fetchKPIs()
+})
+
+watch(salesView, () => {
+  syncQuery()
 })
 
 onMounted(() => {
