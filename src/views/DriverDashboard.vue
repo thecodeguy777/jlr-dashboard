@@ -701,7 +701,12 @@ const stopPresenceReporting = () => {
 // Lifecycle
 onMounted(async () => {
   console.log('🚚 Driver Dashboard mounting...')
-  
+
+  // Drain the offline queue first - covers "app was killed while offline and
+  // relaunched" - and do it before any network call that can throw below.
+  setupAutoSync()
+  triggerSync()
+
   try {
     // Initialize driver profile
     await initializeDriverWithRouteCheck(userStore.user.id)
@@ -714,9 +719,6 @@ onMounted(async () => {
     
     // FIXED: Set tasks on window object for geofence detection
     window.currentDriverTasks = todayTasks.value
-    
-    // Setup robust sync manager
-    setupAutoSync()
     
     // Start presence reporting
     await startPresenceReporting()
@@ -742,6 +744,14 @@ onMounted(async () => {
     
   } catch (error) {
     console.error('Driver initialization error:', error)
+
+    // Offline start-up: the profile lookup simply could not reach Supabase.
+    // Stay on the dashboard so queued work keeps flowing instead of logging
+    // the driver out (which would destroy their session and local queue).
+    if (!navigator.onLine) {
+      console.warn('📴 Offline - skipping driver profile check, running from cache')
+      return
+    }
     
     // Only show error if user is still logged in (avoid showing during logout)
     if (userStore.user && userStore.user.id) {

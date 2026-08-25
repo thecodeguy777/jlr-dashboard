@@ -52,7 +52,16 @@ export function usePWANotifications() {
     }
 
     try {
-      const registration = await navigator.serviceWorker.register('/sw.js')
+      // vite-plugin-pwa registers /sw.js on load, so reuse that registration
+      // instead of registering a second time. `navigator.serviceWorker.ready`
+      // never settles when nothing is registered (dev server ships no SW),
+      // so only await it once we know a registration exists.
+      let registration = await navigator.serviceWorker.getRegistration()
+
+      if (!registration) {
+        registration = await navigator.serviceWorker.register('/sw.js')
+      }
+
       console.log('✅ Service Worker registered:', registration)
       
       // Wait for service worker to be ready
@@ -156,7 +165,7 @@ export function usePWANotifications() {
       ],
       data: {
         taskId: taskData.id,
-        url: '/driver-dashboard',
+        url: '/driver',
         type: 'new_task'
       }
     }),
@@ -172,7 +181,7 @@ export function usePWANotifications() {
       ],
       data: {
         taskId: taskData.id,
-        url: '/driver-dashboard',
+        url: '/driver',
         type: 'task_update'
       }
     }),
@@ -189,7 +198,7 @@ export function usePWANotifications() {
       ],
       data: {
         routeId: routeData.id,
-        url: '/driver-dashboard',
+        url: '/driver',
         type: 'route_assigned'
       }
     }),
@@ -207,7 +216,7 @@ export function usePWANotifications() {
       ],
       data: {
         messageId: messageData.id,
-        url: '/driver-dashboard',
+        url: '/driver',
         type: 'urgent_message'
       }
     })

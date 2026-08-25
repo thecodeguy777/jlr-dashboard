@@ -67,6 +67,43 @@ export function useDriverTracking() {
   let lastValidLocation = null
   let locationBuffer = []
 
+  // Screen Wake Lock - keeps GPS watchPosition alive while the driver's phone
+  // sits on the dash. Auto-released by the browser when the page is hidden,
+  // so it is re-acquired on visibilitychange below. No-op where unsupported.
+  let wakeLockSentinel = null
+
+  const requestWakeLock = async () => {
+    if (!('wakeLock' in navigator) || wakeLockSentinel) return
+
+    try {
+      wakeLockSentinel = await navigator.wakeLock.request('screen')
+      wakeLockSentinel.addEventListener('release', () => {
+        wakeLockSentinel = null
+      })
+      console.log('🔆 Screen wake lock acquired')
+    } catch (error) {
+      console.warn('⚠️ Wake lock unavailable:', error.message)
+      wakeLockSentinel = null
+    }
+  }
+
+  const releaseWakeLock = async () => {
+    if (!wakeLockSentinel) return
+
+    try {
+      await wakeLockSentinel.release()
+      console.log('🔅 Screen wake lock released')
+    } catch (error) {
+      console.warn('⚠️ Failed to release wake lock:', error.message)
+    }
+    wakeLockSentinel = null
+  }
+
+  const handleWakeLockVisibility = () => {
+    // Wake locks auto-release when the tab hides - take it back on return
+    if (!document.hidden && watchId) requestWakeLock()
+  }
+
   // Enhanced GPS options for better accuracy
   const GPS_OPTIONS = {
     enableHighAccuracy: true,
@@ -870,6 +907,9 @@ export function useDriverTracking() {
       GPS_OPTIONS
     )
 
+    // Keep the screen awake so the GPS watch keeps firing
+    requestWakeLock()
+
     // Start movement detection
     startMovementDetection()
     
@@ -1644,6 +1684,9 @@ export function useDriverTracking() {
       navigator.geolocation.clearWatch(watchId)
       watchId = null
     }
+
+    releaseWakeLock()
+    document.removeEventListener('visibilitychange', handleWakeLockVisibility)
     
     stopMovementDetection()
     
@@ -1666,6 +1709,9 @@ export function useDriverTracking() {
   // Initialize on mount
   onMounted(() => {
     loadTrackingState()
+
+    // Re-acquire the wake lock when the driver comes back to the app
+    document.addEventListener('visibilitychange', handleWakeLockVisibility)
     
     // Monitor online status
     window.addEventListener('online', () => {

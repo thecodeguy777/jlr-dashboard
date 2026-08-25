@@ -1,14 +1,78 @@
 import { ref, computed } from 'vue'
 import { supabase } from '@/lib/supabase'
 
-export function useSyncManager() {
-  // State
-  const isOnline = ref(navigator.onLine)
-  const syncingStatus = ref(false)
-  const pendingSyncCount = ref(0)
-  const lastSyncTime = ref(null)
-  const syncErrors = ref([])
+// Local-first offline queue.
+//
+// Every driver action is written to localStorage FIRST (synchronous, instant,
+// works with no signal) and only then pushed to Supabase in the background.
+// The old `sync_queue` table round-trip is gone: it made every offline action
+// wait on a network timeout, and it is no longer written to or read from here.
+const STORAGE_KEY = 'offline_sync_queue'
+const MAX_RETRIES = 50
+const DRAIN_INTERVAL_MS = 60000
 
+// Shared across every useSyncManager() call so the driver UI's badges reflect
+// items queued by other composables (useTaskManagement) too.
+const isOnline = ref(navigator.onLine)
+const syncingStatus = ref(false)
+const pendingSyncCount = ref(0)
+const lastSyncTime = ref(null)
+const syncErrors = ref([])
+
+let initialized = false
+let drainTimer = null
+
+// ---------------------------------------------------------------------------
+// Local queue storage
+// ---------------------------------------------------------------------------
+
+// Migrate any item written by the previous implementation into the shape the
+// drain loop expects (older entries may be missing retry bookkeeping).
+const normalizeItem = (item) => ({
+  id: item.id || `local_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+  driver_id: item.driver_id ?? null,
+  table_name: item.table_name,
+  action: item.action || 'insert',
+  data: item.data,
+  synced: false,
+  created_at: item.created_at || new Date().toISOString(),
+  retry_count: item.retry_count || 0,
+  last_error: item.last_error || null
+})
+
+const readQueue = () => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
+    if (!Array.isArray(raw)) return []
+    return raw
+      .filter(item => item && item.table_name && item.data)
+      .map(normalizeItem)
+  } catch (error) {
+    console.error('❌ Corrupt offline queue, starting empty:', error)
+    return []
+  }
+}
+
+const writeQueue = (queue) => {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(queue))
+    pendingSyncCount.value = queue.length
+    return true
+  } catch (error) {
+    console.error('❌ Failed to persist offline queue:', error)
+    return false
+  }
+}
+
+const removeFromQueue = (itemId) => {
+  writeQueue(readQueue().filter(item => item.id !== itemId))
+}
+
+const updateQueueItem = (itemId, patch) => {
+  writeQueue(readQueue().map(item => (item.id === itemId ? { ...item, ...patch } : item)))
+}
+
+export function useSyncManager() {
   // Computed
   const canSync = computed(() => isOnline.value && !syncingStatus.value)
 
@@ -19,65 +83,37 @@ export function useSyncManager() {
       console.log('🌐 Network online - starting sync')
       triggerSync()
     })
-    
+
     window.addEventListener('offline', () => {
       isOnline.value = false
       console.log('📱 Network offline - queuing data locally')
     })
   }
 
-  // Add data to sync queue (offline-first)
+  // Add data to sync queue (offline-first: local write always wins)
   const queueForSync = async (driverId, tableName, action, data, localId = null) => {
-    try {
-      const queueItem = {
-        id: localId || `local_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-        driver_id: driverId,
-        table_name: tableName,
-        action: action, // 'insert', 'update', 'delete'
-        data: data,
-        synced: false,
-        created_at: new Date().toISOString(),
-        retry_count: 0,
-        last_error: null
-      }
+    const queueItem = normalizeItem({
+      id: localId,
+      driver_id: driverId,
+      table_name: tableName,
+      action, // 'insert', 'update', 'delete'
+      data
+    })
 
-      if (isOnline.value) {
-        // Try direct sync first when online
-        try {
-          const syncResult = await performDirectSync(queueItem)
-          if (syncResult.success) {
-            console.log(`✅ Direct sync successful for ${tableName}`)
-            return { success: true, data: syncResult.data, synced: true }
-          }
-        } catch (error) {
-          console.warn(`⚠️ Direct sync failed, queuing for retry:`, error.message)
-        }
-      }
+    const queue = readQueue()
+    queue.push(queueItem)
+    writeQueue(queue)
+    console.log(`💾 Queued ${action} for ${tableName} locally (${queue.length} pending)`)
 
-      // Add to sync_queue table (or localStorage if database is unreachable)
-      try {
-        const { data: queueData, error } = await supabase
-          .from('sync_queue')
-          .insert(queueItem)
-          .select()
-          .single()
-
-        if (error) throw error
-
-        await updatePendingCount()
-        console.log(`📝 Queued ${action} for ${tableName} in sync_queue`)
-        return { success: true, data: queueItem.data, synced: false, queueId: queueData.id }
-
-      } catch (dbError) {
-        // Fallback to localStorage if database is completely unreachable
-        console.warn(`⚠️ Database unreachable, using localStorage fallback:`, dbError.message)
-        return await queueToLocalStorage(queueItem)
-      }
-
-    } catch (error) {
-      console.error('❌ Error queuing for sync:', error)
-      throw error
+    // Fire and forget: never make the caller wait on the network.
+    if (navigator.onLine) {
+      isOnline.value = true
+      drainQueue().catch(error => console.warn('⚠️ Background drain failed:', error.message))
     }
+
+    scheduleDrain()
+
+    return { success: true, data: queueItem.data, synced: false, queued: true, queueId: queueItem.id }
   }
 
   // Direct sync attempt (when online)
@@ -91,7 +127,7 @@ export function useSyncManager() {
           .insert(data)
           .select()
           .single()
-        
+
         if (insertError) throw insertError
         return { success: true, data: insertData }
 
@@ -103,7 +139,7 @@ export function useSyncManager() {
           .eq('id', id)
           .select()
           .single()
-        
+
         if (updateError) throw updateError
         return { success: true, data: updatedData }
 
@@ -112,7 +148,7 @@ export function useSyncManager() {
           .from(table_name)
           .delete()
           .eq('id', data.id)
-        
+
         if (deleteError) throw deleteError
         return { success: true, data: null }
 
@@ -121,45 +157,67 @@ export function useSyncManager() {
     }
   }
 
-  // Fallback to localStorage when database is unreachable
-  const queueToLocalStorage = async (queueItem) => {
-    try {
-      const localQueue = JSON.parse(localStorage.getItem('offline_sync_queue') || '[]')
-      localQueue.push(queueItem)
-      localStorage.setItem('offline_sync_queue', JSON.stringify(localQueue))
-      
-      pendingSyncCount.value = localQueue.length
-      console.log(`💾 Stored in localStorage: ${queueItem.table_name}`)
-      return { success: true, data: queueItem.data, synced: false, queueId: queueItem.id }
-    } catch (error) {
-      console.error('❌ Failed to save to localStorage:', error)
-      throw error
-    }
-  }
-
-  // Main sync process
-  const triggerSync = async () => {
+  // Drain the local queue, one item at a time, keeping failures queued.
+  const drainQueue = async () => {
     if (!canSync.value) {
       console.log('⏸️ Sync not available (offline or already syncing)')
       return
     }
 
+    const queue = readQueue()
+    pendingSyncCount.value = queue.length
+    if (queue.length === 0) {
+      stopDrainTimer()
+      return
+    }
+
     syncingStatus.value = true
-    syncErrors.value = []
+    console.log(`📤 Draining ${queue.length} queued item(s)...`)
 
     try {
-      console.log('🔄 Starting comprehensive sync...')
+      for (const item of queue) {
+        // Bail out the moment connectivity drops - the rest stays queued.
+        if (!navigator.onLine) {
+          isOnline.value = false
+          break
+        }
 
-      // First, sync any localStorage fallback items
-      await syncLocalStorageQueue()
+        try {
+          await performDirectSync(item)
+          removeFromQueue(item.id)
+          syncErrors.value = syncErrors.value.filter(e => e.id !== item.id)
+          console.log(`✅ Synced ${item.table_name} ${item.action} (${item.id})`)
+        } catch (syncError) {
+          const retryCount = (item.retry_count || 0) + 1
+          updateQueueItem(item.id, {
+            retry_count: retryCount,
+            last_error: syncError.message
+          })
 
-      // Then sync database queue items
-      await syncDatabaseQueue()
+          if (retryCount >= MAX_RETRIES) {
+            // Never silently drop data: keep it queued, surface it instead.
+            console.error(`❌ Max retries exceeded for ${item.id}:`, syncError.message)
+          } else {
+            console.warn(`⚠️ Retry ${retryCount}/${MAX_RETRIES} for ${item.id}:`, syncError.message)
+          }
+
+          syncErrors.value = [
+            ...syncErrors.value.filter(e => e.id !== item.id),
+            {
+              id: item.id,
+              table: item.table_name,
+              action: item.action,
+              error: syncError.message,
+              retryCount,
+              permanent: retryCount >= MAX_RETRIES,
+              timestamp: new Date().toISOString()
+            }
+          ]
+        }
+      }
 
       lastSyncTime.value = new Date().toISOString()
-      await updatePendingCount()
-
-      console.log('✅ Sync completed successfully')
+      updatePendingCount()
 
     } catch (error) {
       console.error('❌ Sync process failed:', error)
@@ -170,151 +228,53 @@ export function useSyncManager() {
     } finally {
       syncingStatus.value = false
     }
+
+    if (pendingSyncCount.value > 0) {
+      scheduleDrain()
+    } else {
+      stopDrainTimer()
+      console.log('✅ Sync completed successfully')
+    }
   }
 
-  // Sync localStorage fallback items
-  const syncLocalStorageQueue = async () => {
-    try {
-      const localQueue = JSON.parse(localStorage.getItem('offline_sync_queue') || '[]')
-      if (localQueue.length === 0) return
+  // Public name kept for DriverDashboard / existing callers
+  const triggerSync = drainQueue
 
-      console.log(`📤 Syncing ${localQueue.length} localStorage items...`)
-
-      for (const item of localQueue) {
-        try {
-          // First try to add to database queue
-          const { error } = await supabase
-            .from('sync_queue')
-            .insert(item)
-
-          if (!error) {
-            // Remove from localStorage once added to database
-            const remainingQueue = localQueue.filter(i => i.id !== item.id)
-            localStorage.setItem('offline_sync_queue', JSON.stringify(remainingQueue))
-          }
-        } catch (error) {
-          console.warn(`⚠️ Failed to move item ${item.id} to database queue:`, error.message)
-        }
+  // Modest retry timer, only alive while items remain
+  const scheduleDrain = () => {
+    if (drainTimer) return
+    drainTimer = setInterval(() => {
+      if (pendingSyncCount.value === 0) {
+        stopDrainTimer()
+        return
       }
+      if (canSync.value) drainQueue()
+    }, DRAIN_INTERVAL_MS)
+  }
 
-      // Update localStorage with any remaining items
-      const finalQueue = JSON.parse(localStorage.getItem('offline_sync_queue') || '[]')
-      pendingSyncCount.value += finalQueue.length
-
-    } catch (error) {
-      console.error('❌ Error syncing localStorage queue:', error)
+  const stopDrainTimer = () => {
+    if (drainTimer) {
+      clearInterval(drainTimer)
+      drainTimer = null
     }
   }
 
-  // Sync database queue items
-  const syncDatabaseQueue = async () => {
-    try {
-      // Get all unsynced items for current driver
-      const { data: queueItems, error } = await supabase
-        .from('sync_queue')
-        .select('*')
-        .eq('synced', false)
-        .order('created_at', { ascending: true })
-        .limit(50) // Batch size
-
-      if (error) throw error
-      if (!queueItems?.length) return
-
-      console.log(`📤 Syncing ${queueItems.length} database queue items...`)
-
-      for (const item of queueItems) {
-        try {
-          // Attempt sync
-          await performDirectSync(item)
-
-          // Mark as synced
-          await supabase
-            .from('sync_queue')
-            .update({ 
-              synced: true, 
-              synced_at: new Date().toISOString() 
-            })
-            .eq('id', item.id)
-
-          console.log(`✅ Synced ${item.table_name} ${item.action} (${item.id})`)
-
-        } catch (syncError) {
-          // Update retry count and error
-          const retryCount = (item.retry_count || 0) + 1
-          const maxRetries = 5
-
-          if (retryCount >= maxRetries) {
-            console.error(`❌ Max retries exceeded for ${item.id}:`, syncError.message)
-            
-            // Mark as failed
-            await supabase
-              .from('sync_queue')
-              .update({ 
-                last_error: syncError.message,
-                retry_count: retryCount
-              })
-              .eq('id', item.id)
-          } else {
-            // Update retry count
-            await supabase
-              .from('sync_queue')
-              .update({ 
-                last_error: syncError.message,
-                retry_count: retryCount
-              })
-              .eq('id', item.id)
-
-            console.warn(`⚠️ Retry ${retryCount}/${maxRetries} for ${item.id}:`, syncError.message)
-          }
-
-          syncErrors.value.push({
-            id: item.id,
-            table: item.table_name,
-            action: item.action,
-            error: syncError.message,
-            retryCount
-          })
-        }
-      }
-
-    } catch (error) {
-      console.error('❌ Error syncing database queue:', error)
-    }
+  // Update pending sync count (local queue is the only source of truth now)
+  const updatePendingCount = () => {
+    pendingSyncCount.value = readQueue().length
+    return pendingSyncCount.value
   }
 
-  // Update pending sync count
-  const updatePendingCount = async () => {
-    try {
-      // Count database queue items
-      const { count: dbCount } = await supabase
-        .from('sync_queue')
-        .select('*', { count: 'exact', head: true })
-        .eq('synced', false)
-
-      // Count localStorage items
-      const localQueue = JSON.parse(localStorage.getItem('offline_sync_queue') || '[]')
-      
-      pendingSyncCount.value = (dbCount || 0) + localQueue.length
-
-    } catch (error) {
-      console.warn('⚠️ Failed to update pending count:', error)
-      // Fallback to localStorage count only
-      const localQueue = JSON.parse(localStorage.getItem('offline_sync_queue') || '[]')
-      pendingSyncCount.value = localQueue.length
-    }
-  }
-
-  // Auto-sync setup
+  // Auto-sync setup - idempotent, safe to call from every mounted view
   const setupAutoSync = () => {
-    // Sync when online
-    setupNetworkListeners()
+    if (initialized) {
+      updatePendingCount()
+      if (canSync.value && pendingSyncCount.value > 0) drainQueue()
+      return
+    }
+    initialized = true
 
-    // Periodic sync every 30 seconds when online
-    setInterval(() => {
-      if (canSync.value && pendingSyncCount.value > 0) {
-        triggerSync()
-      }
-    }, 30000)
+    setupNetworkListeners()
 
     // Sync on page visibility change (when user returns to app)
     document.addEventListener('visibilitychange', () => {
@@ -323,53 +283,39 @@ export function useSyncManager() {
       }
     })
 
-    // Initial count update
     updatePendingCount()
+
+    // App start: covers "app was killed while offline, relaunched online"
+    if (pendingSyncCount.value > 0) {
+      scheduleDrain()
+      if (canSync.value) drainQueue()
+    }
   }
 
-  // Clean up old synced items (run periodically)
-  const cleanupSyncQueue = async () => {
-    try {
-      const cutoffDate = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) // 7 days ago
-      
-      const { error } = await supabase
-        .from('sync_queue')
-        .delete()
-        .eq('synced', true)
-        .lt('synced_at', cutoffDate.toISOString())
+  // Clean up permanently-failed items that are older than a week
+  const cleanupSyncQueue = () => {
+    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000
+    const queue = readQueue()
+    const kept = queue.filter(item => {
+      const expired = item.retry_count >= MAX_RETRIES && new Date(item.created_at).getTime() < cutoff
+      if (expired) console.warn(`🧹 Dropping permanently failed queue item ${item.id} (${item.table_name})`)
+      return !expired
+    })
 
-      if (error) throw error
-      console.log('🧹 Cleaned up old sync queue items')
-
-    } catch (error) {
-      console.warn('⚠️ Failed to cleanup sync queue:', error)
-    }
+    if (kept.length !== queue.length) writeQueue(kept)
+    console.log('🧹 Cleaned up old sync queue items')
   }
 
   // Force sync specific item
   const forceSyncItem = async (queueId) => {
+    const item = readQueue().find(i => i.id === queueId)
+    if (!item) throw new Error(`Queue item ${queueId} not found`)
+
     try {
-      const { data: item, error } = await supabase
-        .from('sync_queue')
-        .select('*')
-        .eq('id', queueId)
-        .single()
-
-      if (error) throw error
-
       await performDirectSync(item)
-      
-      await supabase
-        .from('sync_queue')
-        .update({ 
-          synced: true, 
-          synced_at: new Date().toISOString() 
-        })
-        .eq('id', queueId)
-
-      await updatePendingCount()
+      removeFromQueue(queueId)
+      syncErrors.value = syncErrors.value.filter(e => e.id !== queueId)
       console.log(`✅ Force synced item ${queueId}`)
-
     } catch (error) {
       console.error(`❌ Failed to force sync item ${queueId}:`, error)
       throw error
@@ -378,37 +324,20 @@ export function useSyncManager() {
 
   // Get sync status for debugging
   const getSyncStatus = async () => {
-    try {
-      const { data: queueItems, error } = await supabase
-        .from('sync_queue')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(20)
+    const localQueue = readQueue()
 
-      if (error) throw error
-
-      const localQueue = JSON.parse(localStorage.getItem('offline_sync_queue') || '[]')
-
-      return {
-        online: isOnline.value,
-        syncing: syncingStatus.value,
-        pendingCount: pendingSyncCount.value,
-        lastSync: lastSyncTime.value,
-        errors: syncErrors.value,
-        recentQueue: queueItems,
-        localQueue: localQueue
-      }
-
-    } catch (error) {
-      console.error('❌ Failed to get sync status:', error)
-      return {
-        online: isOnline.value,
-        syncing: syncingStatus.value,
-        pendingCount: pendingSyncCount.value,
-        error: error.message
-      }
+    return {
+      online: isOnline.value,
+      syncing: syncingStatus.value,
+      pendingCount: pendingSyncCount.value,
+      lastSync: lastSyncTime.value,
+      errors: syncErrors.value,
+      localQueue
     }
   }
+
+  // Make sure the queue drains even if a view forgets to call setupAutoSync()
+  if (!initialized) setupAutoSync()
 
   return {
     // State
@@ -417,10 +346,10 @@ export function useSyncManager() {
     pendingSyncCount,
     lastSyncTime,
     syncErrors,
-    
+
     // Computed
     canSync,
-    
+
     // Methods
     queueForSync,
     triggerSync,
@@ -430,4 +359,4 @@ export function useSyncManager() {
     getSyncStatus,
     updatePendingCount
   }
-} 
+}

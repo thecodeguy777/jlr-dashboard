@@ -29,33 +29,8 @@
   <link
     href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600;700&display=swap"
     rel="stylesheet" />
-  
-  <!-- Service Worker Registration -->
-  <script>
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/sw.js')
-          .then(registration => {
-            console.log('SW registered: ', registration);
-            
-            // Listen for messages from service worker
-            navigator.serviceWorker.addEventListener('message', event => {
-              if (event.data.type === 'SYNC_DELIVERY_LOGS') {
-                // Trigger sync in the app
-                window.dispatchEvent(new CustomEvent('sync-delivery-logs'));
-              }
-              if (event.data.type === 'SYNC_SESSION_LOGS') {
-                // Trigger sync in the app
-                window.dispatchEvent(new CustomEvent('sync-session-logs'));
-              }
-            });
-          })
-          .catch(registrationError => {
-            console.log('SW registration failed: ', registrationError);
-          });
-      });
-    }
-  </script>
+
+  <!-- Service Worker registration is injected by vite-plugin-pwa (src/sw.js) -->
 </head>
 
 <body>
