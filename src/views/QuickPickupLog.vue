@@ -784,7 +784,7 @@ onBeforeUnmount(() => {
     <!-- ================================================================ -->
     <!-- Sticky footer bar                                                -->
     <!-- ================================================================ -->
-    <div v-if="!loading" class="qp-footer sticky bottom-0 z-30 flex items-center gap-3 px-[18px] pt-4">
+    <div v-if="!loading" class="qp-footer sticky z-30 flex items-center gap-3 px-[18px] pt-4" :style="{ bottom: userStore.user ? 'calc(4rem + env(safe-area-inset-bottom))' : 'env(safe-area-inset-bottom)' }">
       <div class="flex flex-col gap-0.5 flex-1 min-w-0">
         <div class="text-[11px] font-semibold tracking-[.1em] uppercase truncate"
           :style="{ color: isReady ? 'rgba(255,255,255,.45)' : 'rgba(255,255,255,.25)' }">
@@ -804,8 +804,8 @@ onBeforeUnmount(() => {
     <!-- Keypad bottom sheet                                              -->
     <!-- ================================================================ -->
     <template v-if="padProduct">
-      <div class="fixed inset-0 z-40 bg-black/60" @click="closePad"></div>
-      <div class="qp-sheet fixed inset-x-0 bottom-0 z-50 mx-auto w-full max-w-[440px] flex flex-col gap-3.5 px-[18px] pt-4"
+      <div class="fixed inset-0 z-[60] bg-black/60" @click="closePad"></div>
+      <div class="qp-sheet fixed inset-x-0 bottom-0 z-[70] mx-auto w-full max-w-[440px] flex flex-col gap-3.5 px-[18px] pt-4"
         role="dialog" aria-modal="true" :aria-label="`Enter pieces for ${padProduct.name}`">
         <div class="flex items-center justify-between gap-2.5">
           <div class="flex flex-col gap-0.5 min-w-0">

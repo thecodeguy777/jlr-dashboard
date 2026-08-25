@@ -87,8 +87,8 @@
 
             <!-- Sticky footer -->
             <div v-if="activeWorker"
-                class="sticky bottom-0 z-30 px-[18px] pt-3.5 pb-5 flex items-center gap-3"
-                style="background:linear-gradient(180deg,rgba(11,15,17,0) 0%,#0b0f11 26%)">
+                class="sticky z-30 px-[18px] pt-3.5 pb-5 flex items-center gap-3"
+                style="bottom: calc(4rem + env(safe-area-inset-bottom)); background:linear-gradient(180deg,rgba(11,15,17,0) 0%,#0b0f11 26%)">
                 <div class="flex flex-col gap-0.5 flex-1 min-w-0">
                     <div class="text-[11px] font-bold tracking-[.1em] uppercase text-white/[.35]">
                         Payout · {{ num(workerPcs(activeWorkerId)) }} pcs
@@ -292,9 +292,9 @@
         <!-- Bottom-sheet numeric keypad (mobile)                         -->
         <!-- ============================================================ -->
         <template v-if="padProduct">
-            <div class="md:hidden fixed inset-0 z-40 bg-black/60" @click="closePad"></div>
+            <div class="md:hidden fixed inset-0 z-[60] bg-black/60" @click="closePad"></div>
             <div
-                class="md:hidden fixed inset-x-0 bottom-0 z-50 sheet-up flex flex-col gap-3.5 bg-[#12181b] border-t border-white/[.12] rounded-t-[24px] px-[18px] pt-4 pb-[calc(22px+env(safe-area-inset-bottom))] shadow-[0_-20px_60px_rgba(0,0,0,.55)]">
+                class="md:hidden fixed inset-x-0 bottom-0 z-[70] sheet-up flex flex-col gap-3.5 bg-[#12181b] border-t border-white/[.12] rounded-t-[24px] px-[18px] pt-4 pb-[calc(22px+env(safe-area-inset-bottom))] shadow-[0_-20px_60px_rgba(0,0,0,.55)]">
                 <div class="flex items-center justify-between gap-2.5">
                     <div class="flex flex-col gap-0.5 min-w-0">
                         <div class="text-[17px] font-black truncate">{{ padProduct.name }}</div>
