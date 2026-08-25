@@ -612,7 +612,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="rootEl" class="qp min-h-screen flex flex-col text-white">
+  <div ref="rootEl" class="qp min-h-screen flex flex-col text-white"
+    :style="{ marginBottom: userStore.user ? 'calc(-4rem - env(safe-area-inset-bottom))' : '0' }">
     <!-- ================================================================ -->
     <!-- Sticky header                                                    -->
     <!-- ================================================================ -->
@@ -784,7 +785,8 @@ onBeforeUnmount(() => {
     <!-- ================================================================ -->
     <!-- Sticky footer bar                                                -->
     <!-- ================================================================ -->
-    <div v-if="!loading" class="qp-footer sticky z-30 flex items-center gap-3 px-[18px] pt-4" :style="{ bottom: userStore.user ? 'calc(4rem + env(safe-area-inset-bottom))' : 'env(safe-area-inset-bottom)' }">
+    <div v-if="!loading" class="qp-footer sticky bottom-0 z-30 flex items-center gap-3 px-[18px] pt-4"
+      :style="{ paddingBottom: userStore.user ? 'calc(4rem + env(safe-area-inset-bottom) + 14px)' : 'calc(env(safe-area-inset-bottom) + 14px)' }">
       <div class="flex flex-col gap-0.5 flex-1 min-w-0">
         <div class="text-[11px] font-semibold tracking-[.1em] uppercase truncate"
           :style="{ color: isReady ? 'rgba(255,255,255,.45)' : 'rgba(255,255,255,.25)' }">
