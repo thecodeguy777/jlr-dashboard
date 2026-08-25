@@ -1,503 +1,380 @@
+<!--
+  LiveDriverMap — presentational Leaflet map for the admin Driver Tracking page.
+
+  CONTRACT
+  ────────
+  props
+    drivers          Array<{ id, name, state, lat, lng, ago, trail }>
+                     · state  : 'moving' | 'idle' | 'stale' | 'offline'
+                     · lat/lng: Number | null  (rows without coords are skipped on the map)
+                     · ago    : String  — pre-formatted "5m ago" text for the tooltip
+                     · trail  : Array<[lat, lng]> — oldest → newest, optional
+    selectedDriverId String | null — the page owns selection; the map only reflects it
+    trails           Boolean — draw breadcrumb polylines
+
+  emits
+    select(driverId) — a marker was clicked
+
+  exposed methods (call via a template ref)
+    fitAll()          — fitBounds over every driver with coordinates (padding 46, maxZoom 12)
+    focusDriver(id)   — setView on that driver at zoom 13
+    invalidate()      — invalidateSize(), e.g. after the container resizes or a tab flip
+
+  The component fetches nothing: the page already loads driver_presence and
+  gps_breadcrumbs, so all state lives there and this stays a pure renderer.
+-->
 <template>
-  <div class="bg-gray-800 rounded-xl border border-orange-500/20 overflow-hidden">
-    <!-- Header -->
-    <div class="flex justify-between items-center p-4 border-b border-white/10">
-      <div>
-        <h3 class="text-lg font-semibold text-white flex items-center gap-2">
-          🗺️ Live Driver Tracking
-          <div v-if="isUpdating" class="animate-pulse w-2 h-2 bg-green-400 rounded-full"></div>
-        </h3>
-        <p class="text-sm text-gray-300">Real-time GPS positions • Updates every 30s</p>
-      </div>
-      
-      <div class="flex items-center gap-3">
-        <!-- Auto-refresh toggle -->
-        <button @click="toggleAutoRefresh" 
-          :class="['px-3 py-1 rounded text-sm transition', 
-            autoRefresh ? 'bg-green-600 text-white' : 'bg-gray-600 text-gray-300']">
-          {{ autoRefresh ? '🔄 Live' : '⏸️ Paused' }}
-        </button>
-        
-        <!-- Refresh button -->
-        <button @click="refreshNow" :disabled="isUpdating"
-          class="bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white px-3 py-1 rounded text-sm transition">
-          🔄 Refresh
-        </button>
-        
-        <!-- View controls -->
-        <button @click="fitAllDrivers"
-          class="bg-gray-600 hover:bg-gray-700 text-white px-3 py-1 rounded text-sm transition">
-          🎯 Fit All
-        </button>
+  <div class="jlr-fleet-map">
+    <div ref="mapContainer" class="jlr-fleet-map__canvas"></div>
+
+    <!-- Loading / empty overlays -->
+    <div v-if="!mapReady" class="jlr-fleet-map__veil">
+      <div class="jlr-fleet-map__veil-text">Loading map…</div>
+    </div>
+    <div v-else-if="!plottable.length" class="jlr-fleet-map__veil">
+      <div class="jlr-fleet-map__veil-text">
+        No driver is reporting a GPS position right now.
       </div>
     </div>
 
-    <!-- Stats Bar -->
-    <div class="flex gap-4 p-3 bg-white/5 border-b border-white/10 text-sm">
-      <div class="flex items-center gap-2">
-        <div class="w-3 h-3 bg-green-400 rounded-full animate-pulse"></div>
-        <span>{{ activeDrivers.length }} Active</span>
-      </div>
-      <div class="flex items-center gap-2">
-        <div class="w-3 h-3 bg-orange-400 rounded-full"></div>
-        <span>{{ recentBreadcrumbs.length }} Recent Points</span>
-      </div>
-      <div class="flex items-center gap-2">
-        <div class="w-3 h-3 bg-blue-400 rounded-full"></div>
-        <span>Last update: {{ lastUpdateTime }}</span>
-      </div>
-    </div>
-
-    <!-- Map Container -->
-    <div class="relative" style="height: 600px;">
-      <div ref="mapContainer" class="absolute inset-0"></div>
-      
-      <!-- Loading Overlay -->
-      <div v-if="loading" class="absolute inset-0 bg-gray-900/50 flex items-center justify-center">
-        <div class="text-white text-center">
-          <div class="animate-spin w-8 h-8 border-2 border-orange-500 border-t-transparent rounded-full mx-auto mb-2"></div>
-          <div>Loading live positions...</div>
-        </div>
-      </div>
-
-      <!-- No Data Overlay -->
-      <div v-else-if="!loading && activeDrivers.length === 0" class="absolute inset-0 bg-gray-900/50 flex items-center justify-center">
-        <div class="text-white text-center">
-          <div class="text-6xl mb-4">🚛</div>
-          <div class="text-xl font-semibold mb-2">No Active Drivers</div>
-          <div class="text-sm text-gray-300 mb-4">
-            No drivers are currently active or have GPS positions.<br>
-            Drivers need to start a route to appear on this map.
-          </div>
-          <button @click="refreshNow" class="bg-orange-600 hover:bg-orange-700 text-white px-4 py-2 rounded-lg transition">
-            🔄 Refresh
-          </button>
-        </div>
-      </div>
-
-      <!-- Controls -->
-      <div class="absolute top-4 right-4 space-y-2 z-[1000] pointer-events-auto">
-        <button @click="toggleTrails" 
-          :class="['p-2 rounded shadow-lg transition text-white text-sm font-medium border border-white/20', 
-            showTrails ? 'bg-purple-600 hover:bg-purple-700' : 'bg-gray-800 hover:bg-gray-700']">
-          {{ showTrails ? '👁️ Hide Trails' : '📍 Show Trails' }}
-        </button>
-        <button @click="toggleSpeed" 
-          :class="['p-2 rounded shadow-lg transition text-white text-sm font-medium border border-white/20', 
-            showSpeed ? 'bg-yellow-600 hover:bg-yellow-700' : 'bg-gray-800 hover:bg-gray-700']">
-          {{ showSpeed ? '🚗 Hide Speed' : '🚗 Show Speed' }}
-        </button>
-      </div>
-
-      <!-- Legend -->
-      <div class="absolute bottom-4 left-4 bg-gray-800/90 backdrop-blur-sm rounded-lg p-3 text-xs text-white space-y-1 z-[1000] pointer-events-auto border border-white/20 shadow-lg">
-        <div class="font-semibold mb-2">🗺️ Live Legend</div>
-        <div class="flex items-center gap-2">
-          <span style="font-size: 12px;">🚛</span>
-          <span>Active Driver</span>
-        </div>
-        <div class="flex items-center gap-2">
-          <span style="font-size: 12px;">🚗</span>
-          <span>Idle Driver</span>
-        </div>
-        <div v-if="showTrails" class="flex items-center gap-2">
-          <div class="w-3 h-1 bg-orange-400 rounded"></div>
-          <span>Breadcrumb Trail</span>
-        </div>
-        <div v-if="showSpeed" class="flex items-center gap-2">
-          <div class="w-3 h-3 bg-green-400 rounded-full"></div>
-          <span>Speed: Green=Slow, Red=Fast</span>
-        </div>
-      </div>
-
-      <!-- Driver Status Panel -->
-      <div v-if="selectedDriver" class="absolute top-4 left-4 bg-gray-800/90 backdrop-blur-sm rounded-lg p-3 text-white max-w-sm z-[1000] pointer-events-auto border border-white/20 shadow-lg">
-        <div class="font-semibold mb-2">📱 {{ selectedDriver.name }}</div>
-        <div class="text-sm space-y-1">
-          <div>📍 Last seen: {{ formatTime(selectedDriver.lastUpdate) }}</div>
-          <div>🚗 Speed: {{ selectedDriver.currentSpeed?.toFixed(1) || '0' }} km/h</div>
-          <div>🎯 GPS: {{ selectedDriver.gpsAccuracy?.toFixed(1) || 'N/A' }}m</div>
-          <div>🔋 Battery: {{ selectedDriver.batteryLevel || 'N/A' }}%</div>
-          <div>📶 Signal: {{ selectedDriver.signalStatus || 'Unknown' }}</div>
-          <div :class="['px-2 py-1 rounded text-xs inline-block mt-2',
-            selectedDriver.isActive ? 'bg-green-900 text-green-300' : 'bg-gray-700 text-gray-300']">
-            {{ selectedDriver.isActive ? '🟢 Active Route' : '⚪ Idle' }}
-          </div>
-        </div>
+    <!-- Legend -->
+    <div class="jlr-fleet-map__legend">
+      <div v-for="item in legend" :key="item.state" class="jlr-fleet-map__legend-row">
+        <span class="jlr-fleet-map__legend-dot" :style="{ background: item.color }"></span>
+        <span>{{ item.label }}</span>
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, computed } from 'vue'
-import { supabase } from '../lib/supabase.js'
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 
-// State
-const loading = ref(true)
-const isUpdating = ref(false)
-const mapContainer = ref(null)
-const autoRefresh = ref(true)
-const showTrails = ref(true)
-const showSpeed = ref(false)
-const selectedDriver = ref(null)
-
-// Data
-const activeDrivers = ref([])
-const recentBreadcrumbs = ref([])
-const lastUpdateTime = ref('')
-
-// Map
-let map = null
-let driverMarkers = new Map()
-let trailPolylines = new Map()
-let updateInterval = null
-
-// Computed
-const allDriversWithPositions = computed(() => {
-  return activeDrivers.value.filter(d => d.latitude && d.longitude)
+const props = defineProps({
+  drivers: { type: Array, default: () => [] },
+  selectedDriverId: { type: String, default: null },
+  trails: { type: Boolean, default: true }
 })
 
-// Methods
+const emit = defineEmits(['select'])
+
+/* Shared state palette — kept in sync with DriverTracking.vue */
+const STATE_COLOR = {
+  moving: '#4ade80',
+  idle: '#60a5fa',
+  stale: '#fbbf24',
+  offline: '#f87171'
+}
+const STATE_SHORT = {
+  moving: 'Moving',
+  idle: 'Idle',
+  stale: 'Stale',
+  offline: 'Offline'
+}
+const legend = [
+  { state: 'moving', label: 'Moving', color: STATE_COLOR.moving },
+  { state: 'idle', label: 'Idle at stop', color: STATE_COLOR.idle },
+  { state: 'stale', label: 'Stale GPS', color: STATE_COLOR.stale },
+  { state: 'offline', label: 'Offline', color: STATE_COLOR.offline }
+]
+
+const mapContainer = ref(null)
+const mapReady = ref(false)
+
+let map = null
+let layer = null
+let resizeObserver = null
+let pendingFocusId = null // focusDriver() called before Leaflet finished loading
+let didInitialFit = false // frame the fleet once, the first time positions land
+
+const plottable = computed(() =>
+  props.drivers.filter(d => Number.isFinite(d?.lat) && Number.isFinite(d?.lng))
+)
+
+const reduceMotion = () =>
+  typeof window !== 'undefined' &&
+  window.matchMedia &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+const colorFor = (state) => STATE_COLOR[state] || STATE_COLOR.offline
+
+/* ── Map lifecycle ───────────────────────────────────────────────────────── */
 const initializeMap = () => {
-  if (!mapContainer.value) return
+  if (!mapContainer.value || map) return
 
-  // Initialize Leaflet map - Manila center
-  map = L.map(mapContainer.value).setView([14.5995, 120.9842], 11)
+  map = window.L.map(mapContainer.value, {
+    zoomControl: true,
+    preferCanvas: true
+  }).setView([14.5995, 120.9842], 11)
 
-  // Add tile layer
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: '© OpenStreetMap contributors'
+  window.L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    subdomains: 'abcd',
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap &copy; CARTO'
   }).addTo(map)
 
-  // Load initial data
-  fetchLiveData()
-}
+  layer = window.L.layerGroup().addTo(map)
+  mapReady.value = true
 
-const fetchLiveData = async () => {
-  if (!autoRefresh.value && !isUpdating.value) return
-  
-  isUpdating.value = true
-  
-  try {
-    console.log('🔄 Fetching live driver data...')
-    
-    // FIXED: Get online drivers from driver_presence table with GPS coordinates
-    const { data: onlineDrivers, error: presenceError } = await supabase
-      .from('driver_presence')
-      .select(`
-        *,
-        drivers(id, name, phone, is_active)
-      `)
-      .eq('is_online', true)
-      .order('last_seen', { ascending: false })
+  render()
 
-    if (presenceError) {
-      console.error('Error fetching online drivers:', presenceError)
-      return
-    }
-
-    console.log('👥 Online drivers found:', onlineDrivers?.length || 0)
-
-    // Get recent breadcrumbs for trails (last 30 minutes)
-    const thirtyMinsAgo = new Date(Date.now() - 30 * 60 * 1000).toISOString()
-    const { data: breadcrumbsData, error: breadcrumbsError } = await supabase
-      .from('gps_breadcrumbs')
-      .select(`
-        *, 
-        drivers(name, phone)
-      `)
-      .gte('timestamp', thirtyMinsAgo)
-      .order('timestamp', { ascending: true })
-
-    if (breadcrumbsError) {
-      console.error('Error fetching breadcrumbs:', breadcrumbsError)
-    }
-
-    console.log('📍 Recent breadcrumbs found:', breadcrumbsData?.length || 0)
-
-    // Process online drivers with their presence data (including GPS)
-    activeDrivers.value = (onlineDrivers || []).map(presence => {
-      const driver = presence.drivers
-      if (!driver) return null
-      
-      return {
-        id: driver.id,
-        name: driver.name,
-        phone: driver.phone,
-        isActive: driver.is_active || false,
-        // FIXED: Use GPS coordinates from driver_presence table
-        latitude: presence.location_lat,
-        longitude: presence.location_lng,
-        lastUpdate: presence.last_seen,
-        currentSpeed: 0, // Not tracked in presence yet
-        gpsAccuracy: presence.gps_accuracy,
-        batteryLevel: presence.battery_level,
-        signalStatus: presence.signal_status
-      }
-    }).filter(driver => driver && driver.latitude && driver.longitude)
-
-    console.log('🚛 Drivers with GPS coordinates:', activeDrivers.value.length)
-
-    recentBreadcrumbs.value = breadcrumbsData || []
-    lastUpdateTime.value = new Date().toLocaleTimeString()
-
-    // Update map
-    if (map) {
-      updateDriverMarkers()
-      if (showTrails.value) {
-        updateTrails()
-      }
-    }
-
-  } catch (error) {
-    console.error('Error fetching live data:', error)
-  } finally {
-    isUpdating.value = false
-    loading.value = false
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => map && map.invalidateSize())
+    resizeObserver.observe(mapContainer.value)
   }
 }
 
-const updateDriverMarkers = () => {
-  if (!map) return
-
-  // Clear existing markers
-  driverMarkers.forEach(marker => map.removeLayer(marker))
-  driverMarkers.clear()
-
-  // Add driver markers
-  activeDrivers.value.forEach(driver => {
-    const isActive = driver.isActive
-    const speed = driver.currentSpeed || 0
-    
-    // Create driver icon
-    const icon = L.divIcon({
-      html: `
-        <div style="
-          background: ${isActive ? 'linear-gradient(45deg, #f97316, #ea580c)' : 'linear-gradient(45deg, #6b7280, #4b5563)'};
-          border: 3px solid white;
-          border-radius: 50%;
-          width: 36px;
-          height: 36px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 16px;
-          box-shadow: 0 2px 8px rgba(0,0,0,0.3);
-          position: relative;
-          ${isActive ? 'animation: pulse 2s infinite;' : ''}
-        ">
-          ${isActive ? '🚛' : '🚗'}
-          ${showSpeed && speed > 0 ? `
-            <div style="
-              position: absolute;
-              top: -8px;
-              right: -8px;
-              background: ${speed <= 30 ? '#22c55e' : speed <= 60 ? '#f59e0b' : '#ef4444'};
-              color: white;
-              border-radius: 50%;
-              width: 18px;
-              height: 18px;
-              display: flex;
-              align-items: center;
-              justify-content: center;
-              font-size: 10px;
-              font-weight: bold;
-            ">
-              ${Math.round(speed)}
-            </div>
-          ` : ''}
-        </div>
-        <style>
-          @keyframes pulse {
-            0% { box-shadow: 0 0 0 0 rgba(249, 115, 22, 0.7); }
-            70% { box-shadow: 0 0 0 10px rgba(249, 115, 22, 0); }
-            100% { box-shadow: 0 0 0 0 rgba(249, 115, 22, 0); }
-          }
-        </style>
-      `,
-      className: 'driver-marker',
-      iconSize: [36, 36],
-      iconAnchor: [18, 18]
-    })
-
-    const marker = L.marker([driver.latitude, driver.longitude], { icon })
-      .addTo(map)
-
-    // Add popup
-    marker.bindPopup(`
-      <div style="min-width: 200px;">
-        <strong>${driver.name}</strong><br>
-        <div style="font-size: 12px; margin-top: 4px;">
-          📞 ${driver.phone || 'N/A'}<br>
-          🕐 ${formatTime(driver.lastUpdate)}<br>
-          🚗 ${driver.currentSpeed?.toFixed(1) || '0'} km/h<br>
-          🎯 ${driver.gpsAccuracy?.toFixed(1) || 'N/A'}m GPS<br>
-          🔋 ${driver.batteryLevel || 'N/A'}%<br>
-          📶 ${driver.signalStatus || 'Unknown'}<br>
-          <span style="
-            display: inline-block;
-            padding: 2px 6px;
-            border-radius: 4px;
-            font-size: 10px;
-            margin-top: 4px;
-            background: ${driver.isActive ? '#22c55e' : '#6b7280'};
-            color: white;
-          ">
-            ${driver.isActive ? '🟢 Active Route' : '⚪ Idle'}
-          </span>
-        </div>
-      </div>
-    `)
-
-    // Click handler
-    marker.on('click', () => {
-      selectedDriver.value = driver
-      map.setView([driver.latitude, driver.longitude], Math.max(map.getZoom(), 15))
-    })
-
-    driverMarkers.set(driver.id, marker)
-  })
-}
-
-const updateTrails = () => {
-  if (!map || !showTrails.value) return
-
-  // Clear existing trails
-  trailPolylines.forEach(polyline => map.removeLayer(polyline))
-  trailPolylines.clear()
-
-  // Group breadcrumbs by driver
-  const trailsByDriver = new Map()
-  recentBreadcrumbs.value.forEach(breadcrumb => {
-    const driverId = breadcrumb.driver_id
-    if (!trailsByDriver.has(driverId)) {
-      trailsByDriver.set(driverId, [])
-    }
-    trailsByDriver.get(driverId).push(breadcrumb)
-  })
-
-  // Create trail polylines
-  trailsByDriver.forEach((breadcrumbs, driverId) => {
-    if (breadcrumbs.length < 2) return
-
-    const coordinates = breadcrumbs.map(b => [b.latitude, b.longitude])
-    const driver = activeDrivers.value.find(d => d.id === driverId)
-    const isActive = driver?.isActive || false
-
-    const polyline = L.polyline(coordinates, {
-      color: isActive ? '#f97316' : '#6b7280',
-      weight: isActive ? 4 : 2,
-      opacity: isActive ? 0.8 : 0.5,
-      dashArray: isActive ? '' : '5, 5'
-    }).addTo(map)
-
-    trailPolylines.set(driverId, polyline)
-  })
-}
-
-const toggleAutoRefresh = () => {
-  autoRefresh.value = !autoRefresh.value
-  if (autoRefresh.value) {
-    startAutoRefresh()
-  } else {
-    stopAutoRefresh()
+const loadLeaflet = () => {
+  if (window.L) {
+    initializeMap()
+    return
   }
-}
 
-const refreshNow = () => {
-  fetchLiveData()
-}
-
-const toggleTrails = () => {
-  showTrails.value = !showTrails.value
-  if (showTrails.value) {
-    updateTrails()
-  } else {
-    trailPolylines.forEach(polyline => map.removeLayer(polyline))
-    trailPolylines.clear()
-  }
-}
-
-const toggleSpeed = () => {
-  showSpeed.value = !showSpeed.value
-  updateDriverMarkers()
-}
-
-const fitAllDrivers = () => {
-  if (!map || !allDriversWithPositions.value.length) return
-
-  const bounds = L.latLngBounds(
-    allDriversWithPositions.value.map(d => [d.latitude, d.longitude])
-  )
-  map.fitBounds(bounds, { padding: [20, 20] })
-}
-
-const startAutoRefresh = () => {
-  if (updateInterval) clearInterval(updateInterval)
-  updateInterval = setInterval(fetchLiveData, 30000) // 30 seconds
-}
-
-const stopAutoRefresh = () => {
-  if (updateInterval) {
-    clearInterval(updateInterval)
-    updateInterval = null
-  }
-}
-
-const formatTime = (timestamp) => {
-  if (!timestamp) return 'Never'
-  const date = new Date(timestamp)
-  const now = new Date()
-  const diffMs = now - date
-  const diffMins = Math.floor(diffMs / (1000 * 60))
-  
-  if (diffMins === 0) return 'Just now'
-  if (diffMins === 1) return '1 min ago'
-  if (diffMins < 60) return `${diffMins} mins ago`
-  return date.toLocaleTimeString()
-}
-
-// Lifecycle
-onMounted(async () => {
-  // Load Leaflet dynamically
-  if (!window.L) {
+  if (!document.querySelector('link[data-leaflet-css]')) {
     const link = document.createElement('link')
     link.rel = 'stylesheet'
     link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'
+    link.setAttribute('data-leaflet-css', '')
     document.head.appendChild(link)
-
-    const script = document.createElement('script')
-    script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'
-    script.onload = initializeMap
-    document.head.appendChild(script)
-  } else {
-    initializeMap()
   }
 
-  // Start auto-refresh
-  startAutoRefresh()
-})
+  let script = document.querySelector('script[data-leaflet-js]')
+  if (script) {
+    script.addEventListener('load', initializeMap)
+    return
+  }
+
+  script = document.createElement('script')
+  script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'
+  script.setAttribute('data-leaflet-js', '')
+  script.onload = initializeMap
+  script.onerror = () => console.error('Failed to load Leaflet from unpkg')
+  document.head.appendChild(script)
+}
+
+/* ── Drawing ─────────────────────────────────────────────────────────────── */
+const render = () => {
+  if (!map || !layer) return
+  layer.clearLayers()
+
+  const L = window.L
+
+  props.drivers.forEach(driver => {
+    const selected = driver.id === props.selectedDriverId
+    const color = colorFor(driver.state)
+
+    // Breadcrumb trail
+    if (props.trails && Array.isArray(driver.trail) && driver.trail.length > 1) {
+      L.polyline(driver.trail, {
+        color,
+        weight: selected ? 3 : 2,
+        opacity: selected ? 0.75 : 0.3,
+        dashArray: driver.state === 'offline' ? '4 6' : undefined
+      }).addTo(layer)
+    }
+
+    if (!Number.isFinite(driver.lat) || !Number.isFinite(driver.lng)) return
+    const pos = [driver.lat, driver.lng]
+
+    // Halo behind the selected driver
+    if (selected) {
+      L.circleMarker(pos, {
+        radius: 17,
+        color,
+        weight: 1,
+        opacity: 0.35,
+        fillColor: color,
+        fillOpacity: 0.12,
+        interactive: false
+      }).addTo(layer)
+    }
+
+    const marker = L.circleMarker(pos, {
+      radius: selected ? 9 : 7,
+      color: '#07090b',
+      weight: 2.5,
+      opacity: 1,
+      fillColor: color,
+      fillOpacity: selected ? 1 : 0.82
+    }).addTo(layer)
+
+    const label = STATE_SHORT[driver.state] || 'Offline'
+    marker.bindTooltip(`${driver.name} · ${label} · ${driver.ago || 'unknown'}`, {
+      direction: 'top',
+      offset: [0, -10]
+    })
+
+    marker.on('click', () => emit('select', driver.id))
+  })
+
+  if (pendingFocusId) {
+    const queued = pendingFocusId
+    pendingFocusId = null
+    didInitialFit = true
+    focusDriver(queued)
+  } else if (!didInitialFit && plottable.value.length) {
+    didInitialFit = true
+    fitAll()
+  }
+}
+
+/* ── Exposed controls ────────────────────────────────────────────────────── */
+const fitAll = () => {
+  if (!map || !plottable.value.length) return
+  const bounds = window.L.latLngBounds(plottable.value.map(d => [d.lat, d.lng]))
+  map.fitBounds(bounds, { padding: [46, 46], maxZoom: 12 })
+}
+
+const focusDriver = (driverId) => {
+  if (!map) {
+    pendingFocusId = driverId
+    return
+  }
+  const driver = plottable.value.find(d => d.id === driverId)
+  if (!driver) return
+  map.setView([driver.lat, driver.lng], 13, { animate: !reduceMotion() })
+}
+
+const invalidate = () => {
+  if (!map) return
+  nextTick(() => map.invalidateSize())
+}
+
+defineExpose({ fitAll, focusDriver, invalidate })
+
+/* ── Reactivity ──────────────────────────────────────────────────────────── */
+watch(() => props.drivers, render, { deep: true })
+watch(() => props.selectedDriverId, render)
+watch(() => props.trails, render)
+
+onMounted(loadLeaflet)
 
 onUnmounted(() => {
-  stopAutoRefresh()
-  if (map) map.remove()
+  if (resizeObserver) {
+    resizeObserver.disconnect()
+    resizeObserver = null
+  }
+  if (map) {
+    map.remove()
+    map = null
+    layer = null
+  }
 })
 </script>
 
 <style scoped>
-.leaflet-container {
-  height: 100%;
+.jlr-fleet-map {
+  position: absolute;
+  inset: 0;
+  font-family: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+.jlr-fleet-map__canvas {
+  position: absolute;
+  inset: 0;
+  background: #0d1117;
+}
+
+.jlr-fleet-map__veil {
+  position: absolute;
+  inset: 0;
+  z-index: 450;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  pointer-events: none;
+  background: rgba(13, 17, 23, .55);
+}
+
+.jlr-fleet-map__veil-text {
+  max-width: 260px;
+  text-align: center;
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, .5);
+}
+
+.jlr-fleet-map__legend {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 500;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: rgba(7, 9, 11, .82);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, .1);
+}
+
+.jlr-fleet-map__legend-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, .68);
+  white-space: nowrap;
+}
+
+.jlr-fleet-map__legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex: none;
+}
+</style>
+
+<!-- Leaflet chrome. Not scoped (Leaflet builds these nodes itself), but every
+     selector is namespaced under .jlr-fleet-map so RouteViewer's map is untouched. -->
+<style>
+.jlr-fleet-map .leaflet-container {
   width: 100%;
+  height: 100%;
+  background: #0d1117;
+  font-family: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
 
-/* Ensure map controls are always visible and clickable */
-.z-\[1000\] {
-  z-index: 1000 !important;
+.jlr-fleet-map .leaflet-control-zoom a {
+  background: #151b21 !important;
+  color: #e5e7eb !important;
+  border-color: rgba(255, 255, 255, .12) !important;
 }
 
-/* Prevent map interactions from interfering with controls */
-.pointer-events-auto {
-  pointer-events: auto !important;
+.jlr-fleet-map .leaflet-control-zoom a:hover {
+  background: #1f272e !important;
 }
-</style> 
+
+.jlr-fleet-map .leaflet-control-attribution {
+  background: rgba(7, 9, 11, .7) !important;
+  color: rgba(255, 255, 255, .35) !important;
+  font-size: 10px !important;
+}
+
+.jlr-fleet-map .leaflet-control-attribution a {
+  color: rgba(255, 255, 255, .5) !important;
+}
+
+.jlr-fleet-map .leaflet-tooltip {
+  background: rgba(7, 9, 11, .92);
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 8px;
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+  box-shadow: none;
+  padding: 5px 9px;
+}
+
+.jlr-fleet-map .leaflet-tooltip-top::before {
+  border-top-color: rgba(255, 255, 255, .14);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jlr-fleet-map .leaflet-fade-anim .leaflet-tile,
+  .jlr-fleet-map .leaflet-zoom-anim .leaflet-zoom-animated {
+    transition: none !important;
+  }
+}
+</style>
