@@ -635,7 +635,8 @@ onBeforeUnmount(() => {
     <!-- ================================================================ -->
     <!-- Main — entry flow + recorded today                               -->
     <!-- ================================================================ -->
-    <main v-else class="flex-1 flex flex-wrap items-start gap-[18px] px-[18px] pt-[18px] pb-6">
+    <main v-else class="flex-1 flex flex-wrap items-start gap-[18px] px-[18px] pt-[18px]"
+      :style="{ paddingBottom: userStore.user ? 'calc(10.5rem + env(safe-area-inset-bottom))' : 'calc(7rem + env(safe-area-inset-bottom))' }">
       <!-- ============================ ENTRY ============================ -->
       <section class="flex-[1_1_340px] min-w-0 flex flex-col gap-[18px]">
         <!-- Step 1 — subcontractor -->
