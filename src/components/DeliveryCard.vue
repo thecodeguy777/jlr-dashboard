@@ -1,11 +1,14 @@
 <script setup>
 import { ref, toRefs, watch } from 'vue'
 import { supabase } from '../lib/supabase'
+import { resolveSubconPrice } from '../lib/subconPricing'
 // Props and Emits
 const props = defineProps({
     worker: Object,
     date: String,
     products: Array,
+    // Per-subcon rate index from the parent's single load — see @/lib/subconPricing.
+    subconPrices: { type: Object, default: () => ({}) },
     onRefresh: Function
 })
 
@@ -74,8 +77,16 @@ async function saveGroupEdit() {
     const updates = localDeliveries.value.map(d => {
         const table = d.type === 'subcon' ? 'subcon_deliveries' : 'deliveries'
         const product = products.value.find(p => p.id === d.editedProductId)
+        // Subcon rates are per subcontractor and dated, so resolve against the
+        // row's own delivery date; in-house keeps the single worker rate.
         const price_snapshot = d.type === 'subcon'
-            ? product?.subcon_price ?? 0
+            ? resolveSubconPrice(
+                props.subconPrices,
+                worker.value.subcon_id ?? worker.value.id,
+                d.editedProductId,
+                d.editedDate,
+                product
+            )
             : product?.price_per_unit ?? 0
 
         const payload = {
@@ -95,7 +106,11 @@ async function saveGroupEdit() {
         if (d.isNew) {
             return supabase.from(table).insert([insertPayload])
         } else {
-            return supabase.from(table).update(payload).eq('id', d.id)
+            // Editing an existing row must never re-price it: the rate was
+            // snapshotted when it was first recorded and past weeks are valued
+            // from that snapshot. Only the editable fields go in the update.
+            const { price_snapshot: _unusedRate, ...editableFields } = payload
+            return supabase.from(table).update(editableFields).eq('id', d.id)
         }
     })
 

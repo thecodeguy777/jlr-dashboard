@@ -20,6 +20,7 @@ import { format, parseISO } from 'date-fns'
 import { supabase } from '@/lib/supabase'
 import { useUserStore } from '@/stores/useUserStore'
 import { localToday, addDaysStr } from '@/lib/dateRanges'
+import { loadSubconPrices, resolveSubconPrice } from '@/lib/subconPricing'
 
 /* ------------------------------------------------------------------ roles */
 // Safe with no session: the store starts { user: null, role: null }.
@@ -38,6 +39,8 @@ const todayLabel = computed(() => {
 /* ------------------------------------------------------------------- data */
 const subcontractors = ref([])
 const products = ref([])
+// Per-subcon rate index; every rate shown or snapshotted here resolves through it.
+const subconPrices = ref({})
 const todayRows = ref([])
 const lastProductsBySubcon = ref({})
 
@@ -117,12 +120,16 @@ function catColor(category) {
   return 'rgba(255,255,255,.3)'
 }
 
+// The rate this subcontractor is paid for a product today: its own override if
+// one is on file, otherwise the legacy global products.subcon_price. With no
+// subcontractor picked yet the tiles simply show the global rate.
 function rateOf(productId) {
-  return Number(products.value.find(p => p.id === productId)?.subcon_price) || 0
+  const product = products.value.find(p => p.id === productId)
+  return resolveSubconPrice(subconPrices.value, subconId.value, productId, today, product)
 }
 
 function rateLabel(product) {
-  return '₱' + (Number(product?.subcon_price) || 0).toFixed(2)
+  return '₱' + rateOf(product?.id).toFixed(2)
 }
 
 function fmtTime(ms) {
@@ -168,7 +175,7 @@ const lines = computed(() =>
     .filter(p => (qty.value[p.id] || 0) > 0)
     .map(p => {
       const pcs = qty.value[p.id] || 0
-      const rate = Number(p.subcon_price) || 0
+      const rate = rateOf(p.id)
       return { id: p.id, name: p.name, category: p.category, qty: pcs, rate, amount: pcs * rate }
     })
 )
@@ -379,9 +386,10 @@ function loadIntoForm(batch, ids) {
 
 /* ------------------------------------------------------------------- data */
 async function fetchOptions() {
-  const [productRes, subconRes] = await Promise.all([
+  const [productRes, subconRes, priceIndex] = await Promise.all([
     supabase.from('products').select('id, name, category, subcon_price').order('name'),
-    supabase.from('subcontractors').select('id, name').order('name')
+    supabase.from('subcontractors').select('id, name').order('name'),
+    loadSubconPrices()
   ])
 
   if (productRes.error) throw productRes.error
@@ -389,6 +397,7 @@ async function fetchOptions() {
 
   products.value = productRes.data || []
   subcontractors.value = subconRes.data || []
+  subconPrices.value = priceIndex
 }
 
 async function fetchToday() {
@@ -826,7 +835,7 @@ onBeforeUnmount(() => {
             <div class="text-[13px] font-semibold text-white/40">pcs</div>
           </div>
           <div class="mono text-base font-bold text-[#4ade80]">
-            {{ peso(padValue * (Number(padProduct.subcon_price) || 0)) }}
+            {{ peso(padValue * rateOf(padProduct.id)) }}
           </div>
         </div>
 

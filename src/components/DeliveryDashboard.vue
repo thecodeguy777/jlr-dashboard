@@ -3,6 +3,7 @@ import { ref, watch, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { supabase } from '../lib/supabase'
 import { localToday, weekRange } from '../lib/dateRanges'
+import { loadSubconPrices, resolveSubconPrice } from '../lib/subconPricing'
 import DeliveryForm from './DeliveryForm.vue'
 import DeliveryCard from './DeliveryCard.vue'
 import SummaryCard from './SummaryCard.vue'
@@ -25,6 +26,8 @@ const selectedWeekRange = computed(() => weekRange(selectedSaturday.value))
 
 // Data
 const products = ref([])
+// Per-subcon rate index, loaded once with the products — never per row.
+const subconPrices = ref({})
 const formData = ref(initFormData())
 const deliveries = ref([])
 
@@ -168,8 +171,12 @@ onMounted(async () => {
     delete query.action
     router.replace({ path: route.path, query }).catch(() => {})
   }
-  const { data } = await supabase.from('products').select('*')
+  const [{ data }, priceIndex] = await Promise.all([
+    supabase.from('products').select('*'),
+    loadSubconPrices()
+  ])
   products.value = data || []
+  subconPrices.value = priceIndex
   await refreshWeek()
 
   channel = supabase
@@ -279,20 +286,16 @@ async function handleSubmit(delivery) {
     let snapshotPrice = delivery.price_snapshot
 
     if (delivery.source === 'subcon') {
-      // Fetch subcon_price from products table if not manually provided
-      const { data: productData, error: productError } = await supabase
-        .from('products')
-        .select('subcon_price')
-        .eq('id', delivery.product_id)
-        .single()
-
-      if (productError) {
-        console.error('Failed to fetch subcon_price:', productError.message)
-        alert('Failed to save delivery: ' + productError.message)
-        return
-      }
-
-      snapshotPrice = productData.subcon_price || 0
+      // This subcontractor's own rate for the delivery date, falling back to the
+      // global products.subcon_price. Resolved from the index loaded on mount —
+      // no per-row query.
+      snapshotPrice = resolveSubconPrice(
+        subconPrices.value,
+        delivery.subcon_id,
+        delivery.product_id,
+        delivery.delivery_date,
+        products.value.find(p => p.id === delivery.product_id)
+      )
     }
 
     const payload = {
@@ -414,7 +417,8 @@ async function handleDelete(id) {
             </div>
 
             <DeliveryCard v-for="worker in group.workers" :key="group.date + '-' + worker.name" :worker="worker"
-              :date="group.date" :products="products" :on-refresh="refreshWeek" @delete="handleDelete"
+              :date="group.date" :products="products" :subcon-prices="subconPrices" :on-refresh="refreshWeek"
+              @delete="handleDelete"
               @update:deliveries="newDeliveries => worker.deliveries = newDeliveries" />
           </div>
         </template>

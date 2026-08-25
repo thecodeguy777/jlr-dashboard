@@ -3,6 +3,7 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 import { supabase } from '../lib/supabase'
 import { localToday, weekRange, addDaysStr } from '@/lib/dateRanges'
+import { loadSubconPrices, resolveSubconPrice } from '@/lib/subconPricing'
 
 // Two shapes, one sheet:
 //   standalone (default) — Day|Week toggle, day stepper, summary cards, week
@@ -45,6 +46,9 @@ const emptyHint = computed(() => {
 const products = ref([])
 const workers = ref([])
 const subcontractors = ref([])
+// Per-subcon rate index, loaded once per fetch alongside everything else. Only
+// ever used to price a BRAND NEW subcon row — stored snapshots always win.
+const subconPrices = ref({})
 
 // Raw rows for the fetch window (a whole week standalone, one day embedded).
 const deliveries = ref([])
@@ -189,7 +193,7 @@ async function fetchRange() {
     const { start, end } = fetchWindow.value
 
     try {
-        const [prodRes, workerRes, subRes, inRes, subDelRes] = await Promise.all([
+        const [prodRes, workerRes, subRes, inRes, subDelRes, priceIndex] = await Promise.all([
             supabase
                 .from('products')
                 .select('id, name, category, price_per_unit, subcon_price'),
@@ -219,7 +223,8 @@ async function fetchRange() {
                     .select('id, subcon_id, product_id, quantity, delivery_date, price_snapshot, subcontractors(name), products(id, name, category, subcon_price)')
                     .gte('delivery_date', start)
                     .lte('delivery_date', end)
-                : Promise.resolve(emptyResult())
+                : Promise.resolve(emptyResult()),
+            showSubcon.value ? loadSubconPrices() : Promise.resolve({})
         ])
 
         const err = prodRes.error || workerRes.error || subRes.error || inRes.error || subDelRes.error
@@ -240,6 +245,7 @@ async function fetchRange() {
         })
         workers.value = workerRes.data || []
         subcontractors.value = subRes.data || []
+        subconPrices.value = priceIndex || {}
         deliveries.value = inRes.data || []
         subconDeliveries.value = subDelRes.data || []
 
@@ -393,11 +399,15 @@ function cellStyle(key, productId) {
 }
 
 function rateFor(key, productId) {
+    // A stored rate is the row's own price_snapshot — it always wins, so editing
+    // a saved cell never re-prices it. Only an empty cell falls through here,
+    // where the rate previewed is the one a new insert would snapshot.
     const stored = rates.value[key]?.[productId]
     if (stored !== undefined) return stored
     const product = products.value.find(p => p.id === productId)
     if (!product) return 0
-    return Number(keyType(key) === 'in' ? product.price_per_unit : product.subcon_price) || 0
+    if (keyType(key) === 'in') return Number(product.price_per_unit) || 0
+    return resolveSubconPrice(subconPrices.value, keyId(key), productId, props.day, product)
 }
 
 function entityPcs(key) {
@@ -627,7 +637,10 @@ async function persistEntity(key) {
         const existing = ids[pid] || []
 
         if (target > 0 && existing.length === 0) {
-            const price = Number(type === 'in' ? product.price_per_unit : product.subcon_price) || 0
+            // New row only: subcon rates resolve per subcontractor for THIS day.
+            const price = type === 'in'
+                ? Number(product.price_per_unit) || 0
+                : resolveSubconPrice(subconPrices.value, id, pid, props.day, product)
             const payload = type === 'in'
                 ? {
                     worker_id: id,

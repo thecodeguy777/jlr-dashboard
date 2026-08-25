@@ -1,6 +1,13 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { supabase } from '../lib/supabase'
+import { localToday } from '@/lib/dateRanges'
+import {
+    buildSubconPriceIndex,
+    priceSourceFor,
+    resolveSubconPrice,
+    subconPriceHistory
+} from '@/lib/subconPricing'
 
 // Active section state
 const activeSection = ref('pricing')
@@ -37,6 +44,20 @@ const subcontractorForm = ref({
     address: '',
     is_active: true
 })
+
+// Subcon pricing section — per-subcontractor rates from subcon_product_prices.
+// The table is append-only history: a rate change is a NEW row with a later
+// effective_from, never an edit of the old one. Delivery rows keep the
+// price_snapshot they were written with, so nothing here re-values history.
+const subconPriceRows = ref([])
+const subconPriceIndex = ref({})
+const pricingSubconId = ref('')
+const pricingEffectiveFrom = ref(localToday())
+const pricingDraft = ref({}) // productId -> raw input string ('' means "no override")
+const isSubmitting = ref(false)
+const pricingLoading = ref(false)
+const pricingError = ref('')
+const pricingNotice = ref('')
 
 // Driver management section
 const drivers = ref([])
@@ -140,6 +161,177 @@ async function fetchDrivers() {
         newLicenseNumber: driver.license_number || '',
         newVehicleType: driver.vehicle_type || ''
     }))
+}
+
+// Fetch every per-subcon rate (small table — one trip, newest first with `id`
+// as the unique tiebreaker so the ordering is stable).
+async function fetchSubconPrices() {
+    pricingLoading.value = true
+    pricingError.value = ''
+
+    const { data, error } = await supabase
+        .from('subcon_product_prices')
+        .select('id, subcon_id, product_id, price, effective_from')
+        .order('effective_from', { ascending: false })
+        .order('id')
+
+    if (error) {
+        console.error('Error fetching subcon prices:', error)
+        pricingError.value = `Could not load per-subcon rates: ${error.message}`
+        pricingLoading.value = false
+        return
+    }
+
+    subconPriceRows.value = data || []
+    subconPriceIndex.value = buildSubconPriceIndex(subconPriceRows.value)
+    seedPricingDraft()
+    pricingLoading.value = false
+}
+
+// Products in the repo-wide order: Single Walled, then Double Walled, then the
+// rest, alphabetical inside each group.
+const pricingProducts = computed(() => {
+    const categoryRank = { 'Single Walled': 0, 'Double Walled': 1 }
+    return [...products.value].sort((a, b) => {
+        const rankA = categoryRank[a.category] ?? 2
+        const rankB = categoryRank[b.category] ?? 2
+        if (rankA !== rankB) return rankA - rankB
+        return String(a.name || '').localeCompare(String(b.name || ''))
+    })
+})
+
+// Names carry stray whitespace in a couple of rows (see report) — trim for
+// display only, never write the trimmed value back.
+function subconLabel(subcontractor) {
+    return String(subcontractor?.name || '').trim() || 'Unnamed'
+}
+
+const pricingSubcon = computed(
+    () => subcontractors.value.find(s => s.id === pricingSubconId.value) || null
+)
+
+function clientFor(product) {
+    if (product?.category === 'Single Walled') return 'MaxGlow'
+    if (product?.category === 'Double Walled') return 'Wonder'
+    return 'bundled'
+}
+
+// The row for this exact subcon + product + effective_from, if one is on file.
+// Re-saving the same date corrects THAT date's entry rather than adding another.
+function exactPriceRow(productId) {
+    return subconPriceRows.value.find(r =>
+        r.subcon_id === pricingSubconId.value &&
+        r.product_id === productId &&
+        String(r.effective_from) === pricingEffectiveFrom.value
+    ) || null
+}
+
+// Inputs start holding only the override for the chosen date. A blank field
+// therefore means "no override recorded for this date" — never a rate of 0.
+function seedPricingDraft() {
+    const draft = {}
+    for (const product of products.value) {
+        const row = exactPriceRow(product.id)
+        draft[product.id] = row ? String(Number(row.price)) : ''
+    }
+    pricingDraft.value = draft
+}
+
+function pricingRate(product) {
+    return resolveSubconPrice(
+        subconPriceIndex.value,
+        pricingSubconId.value,
+        product.id,
+        pricingEffectiveFrom.value,
+        product
+    )
+}
+
+function pricingSource(product) {
+    return priceSourceFor(
+        subconPriceIndex.value,
+        pricingSubconId.value,
+        product.id,
+        pricingEffectiveFrom.value,
+        product
+    )
+}
+
+function pricingSourceLabel(product) {
+    const source = pricingSource(product)
+    if (source === 'override') return 'Override'
+    return source === 'default' ? 'Default' : 'Not set'
+}
+
+function pricingSourceClass(product) {
+    const source = pricingSource(product)
+    if (source === 'override') return 'bg-green-500/20 text-green-300'
+    return source === 'default' ? 'bg-blue-500/20 text-blue-300' : 'bg-white/10 text-white/50'
+}
+
+function pricingHistory(product) {
+    return subconPriceHistory(subconPriceIndex.value, pricingSubconId.value, product.id).slice(0, 5)
+}
+
+function selectPricingSubcon(id) {
+    pricingSubconId.value = pricingSubconId.value === id ? '' : id
+    pricingNotice.value = ''
+    pricingError.value = ''
+    seedPricingDraft()
+}
+
+function onPricingDateChange() {
+    pricingNotice.value = ''
+    pricingError.value = ''
+    seedPricingDraft()
+}
+
+// Only CHANGED, non-blank fields are written. Blank is deliberately a NO-OP:
+// it leaves any existing override alone rather than deleting it or writing a 0.
+const pricingChanges = computed(() => {
+    if (!pricingSubconId.value || !/^\d{4}-\d{2}-\d{2}$/.test(pricingEffectiveFrom.value)) return []
+
+    return pricingProducts.value.reduce((changes, product) => {
+        const raw = String(pricingDraft.value[product.id] ?? '').trim()
+        if (raw === '') return changes
+
+        const price = Number(raw)
+        if (!Number.isFinite(price) || price < 0) return changes
+
+        const existing = exactPriceRow(product.id)
+        if (existing && Number(existing.price) === price) return changes
+
+        changes.push({
+            subcon_id: pricingSubconId.value,
+            product_id: product.id,
+            price,
+            effective_from: pricingEffectiveFrom.value
+        })
+        return changes
+    }, [])
+})
+
+async function saveSubconPrices() {
+    if (isSubmitting.value || !pricingChanges.value.length) return
+    isSubmitting.value = true
+    pricingError.value = ''
+    pricingNotice.value = ''
+
+    const { error } = await supabase
+        .from('subcon_product_prices')
+        .upsert(pricingChanges.value, { onConflict: 'subcon_id,product_id,effective_from' })
+
+    if (error) {
+        console.error('Error saving subcon prices:', error)
+        pricingError.value = `Could not save rates: ${error.message}`
+        isSubmitting.value = false
+        return
+    }
+
+    const count = pricingChanges.value.length
+    await fetchSubconPrices()
+    pricingNotice.value = `Saved ${count} ${count === 1 ? 'rate' : 'rates'} effective ${pricingEffectiveFrom.value}.`
+    isSubmitting.value = false
 }
 
 // Update a single product's price
@@ -609,6 +801,10 @@ function switchSection(section) {
         fetchSubcontractors()
     } else if (section === 'drivers' && drivers.value.length === 0) {
         fetchDrivers()
+    } else if (section === 'subcon-pricing') {
+        // Needs the subcontractor list too — it may never have been opened.
+        if (subcontractors.value.length === 0) fetchSubcontractors()
+        if (subconPriceRows.value.length === 0) fetchSubconPrices()
     }
 }
 
@@ -650,7 +846,13 @@ onMounted(() => {
                     : 'bg-white/10 text-white/80 hover:bg-white/20']">
                 🤝 Subcontractors
             </button>
-            <button @click="switchSection('drivers')" 
+            <button @click="switchSection('subcon-pricing')"
+                :class="['px-4 py-2 rounded-lg transition-all', activeSection === 'subcon-pricing'
+                    ? 'bg-orange-500 text-white shadow-lg'
+                    : 'bg-white/10 text-white/80 hover:bg-white/20']">
+                🏷️ Subcon Pricing
+            </button>
+            <button @click="switchSection('drivers')"
                 :class="['px-4 py-2 rounded-lg transition-all', activeSection === 'drivers' 
                     ? 'bg-orange-500 text-white shadow-lg' 
                     : 'bg-white/10 text-white/80 hover:bg-white/20']">
@@ -872,7 +1074,8 @@ onMounted(() => {
                                 <td class="px-6 py-4">
                                     <input v-if="subcontractor.isEditing" v-model="subcontractor.newName" type="text"
                                         class="w-full bg-white/10 border border-white/20 rounded-lg px-4 py-2 text-white">
-                                    <span v-else>{{ subcontractor.name }}</span>
+                                    <!-- Trimmed for DISPLAY only; the stored name keeps its stray whitespace. -->
+                                    <span v-else>{{ subconLabel(subcontractor) }}</span>
                                 </td>
                                 <td class="px-6 py-4">
                                     <input v-if="subcontractor.isEditing" v-model="subcontractor.newContactPerson" type="text"
@@ -917,6 +1120,134 @@ onMounted(() => {
                             </tr>
                         </tbody>
                     </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Subcon Pricing Section -->
+        <div v-if="activeSection === 'subcon-pricing'" class="space-y-6">
+            <div class="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
+                <h2 class="text-xl font-bold text-white">🏷️ Subcon Pricing</h2>
+                <p class="text-sm text-white/50 max-w-xl">
+                    Each subcontractor charges its own rate per product. Rates here only apply to
+                    <span class="text-white/70">new</span> entries — every delivery already recorded keeps the
+                    price it was saved with.
+                </p>
+            </div>
+
+            <!-- Step 1: pick a subcontractor -->
+            <div class="bg-white/5 rounded-xl p-4 space-y-3">
+                <div class="text-sm font-medium text-white/60">Subcontractor</div>
+                <div class="flex flex-wrap gap-2">
+                    <button v-for="subcontractor in subcontractors" :key="subcontractor.id"
+                        @click="selectPricingSubcon(subcontractor.id)"
+                        :aria-pressed="pricingSubconId === subcontractor.id"
+                        :class="['px-4 min-h-[44px] rounded-lg transition-all text-sm', pricingSubconId === subcontractor.id
+                            ? 'bg-orange-500 text-white shadow-lg'
+                            : 'bg-white/10 text-white/80 hover:bg-white/20']">
+                        {{ subconLabel(subcontractor) }}
+                    </button>
+                    <p v-if="!subcontractors.length" class="text-sm italic text-white/40">
+                        No subcontractors yet.
+                    </p>
+                </div>
+            </div>
+
+            <!-- Step 2: the rate table -->
+            <div v-if="pricingLoading" class="text-center py-12">
+                <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-white mx-auto"></div>
+                <p class="text-white/60 mt-4">Loading rates...</p>
+            </div>
+
+            <div v-else-if="!pricingSubconId" class="bg-white/5 rounded-xl p-8 text-center text-white/40 italic">
+                Pick a subcontractor above to see and edit its rates.
+            </div>
+
+            <div v-else class="space-y-4">
+                <!-- Effective from -->
+                <div class="bg-white/5 rounded-xl p-4 flex flex-col sm:flex-row sm:items-end gap-4">
+                    <div class="flex-1">
+                        <label for="pricing-effective-from"
+                            class="block text-sm font-medium text-white/60 mb-1">Effective from</label>
+                        <input id="pricing-effective-from" v-model="pricingEffectiveFrom" type="date"
+                            @change="onPricingDateChange"
+                            class="w-full sm:w-56 bg-white/10 border border-white/20 rounded-lg px-4 min-h-[44px] text-white tabular-nums">
+                    </div>
+                    <p class="flex-1 text-xs text-white/40">
+                        Rates below are the ones in force for
+                        <span class="text-white/60">{{ subconLabel(pricingSubcon) }}</span> on this date.
+                        Saving writes one history row per changed product — re-saving the same date corrects that
+                        date's entry. Leave a box blank to record no override.
+                    </p>
+                </div>
+
+                <!-- Notices -->
+                <p v-if="pricingError" class="text-sm text-red-300" role="alert">{{ pricingError }}</p>
+                <p v-if="pricingNotice" class="text-sm text-green-300" role="status" aria-live="polite">
+                    {{ pricingNotice }}
+                </p>
+
+                <!-- Products -->
+                <div class="bg-white/5 rounded-xl overflow-hidden">
+                    <div class="overflow-x-auto">
+                        <table class="w-full">
+                            <thead>
+                                <tr class="bg-white/10 text-white text-left">
+                                    <th class="px-6 py-3">Product</th>
+                                    <th class="px-6 py-3">Goes to</th>
+                                    <th class="px-6 py-3">In force</th>
+                                    <th class="px-6 py-3">Source</th>
+                                    <th class="px-6 py-3">New rate</th>
+                                    <th class="px-6 py-3">History</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-white/10">
+                                <tr v-for="product in pricingProducts" :key="product.id"
+                                    class="text-white/80 hover:bg-white/5 align-top">
+                                    <td class="px-6 py-4">
+                                        <div class="font-medium text-white">{{ product.name }}</div>
+                                        <div class="text-xs text-white/40">{{ product.category }}</div>
+                                    </td>
+                                    <td class="px-6 py-4">{{ clientFor(product) }}</td>
+                                    <td class="px-6 py-4 tabular-nums">₱{{ pricingRate(product).toFixed(2) }}</td>
+                                    <td class="px-6 py-4">
+                                        <span :class="['px-2 py-1 rounded-full text-xs whitespace-nowrap',
+                                            pricingSourceClass(product)]">
+                                            {{ pricingSourceLabel(product) }}
+                                        </span>
+                                    </td>
+                                    <td class="px-6 py-4">
+                                        <input v-model="pricingDraft[product.id]" type="number" inputmode="decimal"
+                                            step="0.01" min="0" placeholder="no override"
+                                            :aria-label="`${product.name} rate for ${subconLabel(pricingSubcon)}`"
+                                            class="w-32 bg-white/10 border border-white/20 rounded-lg px-3 min-h-[44px] text-white tabular-nums placeholder-white/30">
+                                    </td>
+                                    <td class="px-6 py-4">
+                                        <ul v-if="pricingHistory(product).length" class="text-xs text-white/50 space-y-1">
+                                            <li v-for="entry in pricingHistory(product)"
+                                                :key="entry.effective_from + '-' + entry.price" class="tabular-nums">
+                                                ₱{{ entry.price.toFixed(2) }}
+                                                <span class="text-white/30">from {{ entry.effective_from }}</span>
+                                            </li>
+                                        </ul>
+                                        <span v-else class="text-xs italic text-white/30">no history</span>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Save -->
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-3">
+                    <span class="text-sm text-white/40">
+                        {{ pricingChanges.length }}
+                        {{ pricingChanges.length === 1 ? 'change' : 'changes' }} pending
+                    </span>
+                    <button @click="saveSubconPrices" :disabled="isSubmitting || !pricingChanges.length"
+                        class="bg-green-600 text-white px-6 min-h-[44px] rounded-lg hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed">
+                        {{ isSubmitting ? 'Saving...' : 'Save rates' }}
+                    </button>
                 </div>
             </div>
         </div>
