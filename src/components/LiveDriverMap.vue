@@ -98,6 +98,70 @@ const reduceMotion = () =>
 
 const colorFor = (state) => STATE_COLOR[state] || STATE_COLOR.offline
 
+/* -- Road snapping (OSRM match) ------------------------------------------
+   Breadcrumbs are 30s GPS samples, so raw trails cut straight across
+   blocks. OSRM's public match service snaps the trace to the road network
+   and also gives us a road-snapped position for the pin. Results are
+   cached per trail signature; any failure (offline, rate limit, no match)
+   falls back silently to the raw straight-line trail. */
+const OSRM_BASE = 'https://router.project-osrm.org/match/v1/driving/'
+const MAX_MATCH_POINTS = 60
+const roadTrails = ref({})            // driverId -> { key, line, snappedPos } | { key, line: null }
+const matchInFlight = new Set()
+
+const trailKey = (driver) => {
+  const t = driver.trail || []
+  if (t.length < 2) return null
+  const a = t[0], z = t[t.length - 1]
+  return `${driver.id}|${t.length}|${a[0]},${a[1]}|${z[0]},${z[1]}`
+}
+
+const snapTrailToRoads = async (driver) => {
+  const key = trailKey(driver)
+  if (!key) return
+  const existing = roadTrails.value[driver.id]
+  if (existing && existing.key === key) return
+  if (matchInFlight.has(key)) return
+  matchInFlight.add(key)
+
+  try {
+    const pts = (driver.trail || []).slice(-MAX_MATCH_POINTS)
+    const coords = pts.map(([lat, lng]) => `${lng},${lat}`).join(';')
+    const radiuses = pts.map(() => '30').join(';')
+    const url = `${OSRM_BASE}${coords}?overview=full&geometries=geojson&radiuses=${radiuses}&tidy=true`
+
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 6000)
+    const res = await fetch(url, { signal: controller.signal })
+    clearTimeout(timer)
+    if (!res.ok) throw new Error(`OSRM ${res.status}`)
+
+    const data = await res.json()
+    if (data.code !== 'Ok' || !data.matchings?.length) throw new Error(data.code || 'NoMatch')
+
+    const line = data.matchings.flatMap(m =>
+      (m.geometry?.coordinates || []).map(([lng, lat]) => [lat, lng])
+    )
+    const lastSnapped = [...(data.tracepoints || [])].reverse().find(tp => tp?.location)
+    const snappedPos = lastSnapped ? [lastSnapped.location[1], lastSnapped.location[0]] : null
+
+    roadTrails.value = {
+      ...roadTrails.value,
+      [driver.id]: { key, line: line.length > 1 ? line : null, snappedPos }
+    }
+  } catch (err) {
+    // Negative-cache this exact trail so we don't hammer OSRM; the key
+    // changes as new breadcrumbs arrive, which retries naturally.
+    roadTrails.value = { ...roadTrails.value, [driver.id]: { key, line: null, snappedPos: null } }
+  } finally {
+    matchInFlight.delete(key)
+  }
+}
+
+const refreshRoadTrails = () => {
+  props.drivers.forEach(d => { snapTrailToRoads(d) })
+}
+
 /* ── Map lifecycle ───────────────────────────────────────────────────────── */
 const initializeMap = () => {
   if (!mapContainer.value || map) return
@@ -163,9 +227,11 @@ const render = () => {
     const selected = driver.id === props.selectedDriverId
     const color = colorFor(driver.state)
 
-    // Breadcrumb trail
-    if (props.trails && Array.isArray(driver.trail) && driver.trail.length > 1) {
-      L.polyline(driver.trail, {
+    // Breadcrumb trail - road-matched when OSRM gave us one, raw otherwise
+    const matched = roadTrails.value[driver.id]
+    const trailLine = (matched && matched.line) || driver.trail
+    if (props.trails && Array.isArray(trailLine) && trailLine.length > 1) {
+      L.polyline(trailLine, {
         color,
         weight: selected ? 3 : 2,
         opacity: selected ? 0.75 : 0.3,
@@ -174,7 +240,8 @@ const render = () => {
     }
 
     if (!Number.isFinite(driver.lat) || !Number.isFinite(driver.lng)) return
-    const pos = [driver.lat, driver.lng]
+    // Pin sits on the road when the matcher snapped the latest point
+    const pos = (matched && matched.snappedPos) || [driver.lat, driver.lng]
 
     // Halo behind the selected driver
     if (selected) {
@@ -243,11 +310,12 @@ const invalidate = () => {
 defineExpose({ fitAll, focusDriver, invalidate })
 
 /* ── Reactivity ──────────────────────────────────────────────────────────── */
-watch(() => props.drivers, render, { deep: true })
+watch(() => props.drivers, () => { refreshRoadTrails(); render() }, { deep: true })
+watch(roadTrails, render)
 watch(() => props.selectedDriverId, render)
 watch(() => props.trails, render)
 
-onMounted(loadLeaflet)
+onMounted(() => { loadLeaflet(); refreshRoadTrails() })
 
 onUnmounted(() => {
   if (resizeObserver) {
