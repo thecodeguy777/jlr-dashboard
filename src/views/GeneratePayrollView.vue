@@ -322,6 +322,24 @@ const kpiDeductions = computed(() => workers.value.reduce((s, w) => s + (Number(
 // week (the shortfall carries), so negatives must not drag the total down.
 const kpiNet = computed(() => workers.value.reduce((s, w) => s + Math.max(0, Number(w.net) || 0), 0))
 
+// Cash advance is ALREADY inside total_deductions - this is a read-out of that
+// one slice, not an extra subtraction. It exists so the week's advances can be
+// tallied line by line against the paper log before committing.
+const kpiCashAdvance = computed(() => workers.value.reduce(
+    (s, w) => s + (Number(w.deductions?.cash_advance) || 0), 0
+))
+const cashAdvanceRows = computed(() => workers.value
+    .filter(w => (Number(w.deductions?.cash_advance) || 0) > 0)
+    .map(w => ({
+        id: w.id,
+        name: w.name,
+        amount: round2(Number(w.deductions.cash_advance) || 0),
+        committed: !!w.confirmed_at
+    }))
+    .sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name))
+)
+const showCashAdvance = ref(false)
+
 const weekLabel = computed(() => {
     const fmt = (iso) => {
         const [y, m, d] = iso.split('-').map(Number)
@@ -1260,6 +1278,29 @@ async function reopenWorker(worker) {
                             <div class="text-[21px] font-black -tracking-[0.02em] text-[#fca5a5]">-{{
                                 peso2(kpiDeductions) }}</div>
                         </div>
+                        <!-- Cash advance: a slice of Deductions, broken out so it can be
+                             ticked off against the paper log. Click to list it worker by worker. -->
+                        <button type="button" @click="showCashAdvance = !showCashAdvance"
+                            class="flex flex-1 flex-col gap-[3px] rounded-[14px] border px-[14px] py-3 text-left transition"
+                            :class="showCashAdvance
+                                ? 'border-[#fbbf24]/[0.38] bg-[#fbbf24]/[0.10]'
+                                : 'border-white/[0.07] bg-white/[0.04] hover:bg-white/[0.07]'">
+                            <div
+                                class="flex items-center gap-[5px] text-[10.5px] font-bold uppercase tracking-[0.1em] text-white/35">
+                                Cash advance
+                                <svg class="h-[11px] w-[11px] transition-transform"
+                                    :class="showCashAdvance ? 'rotate-180' : ''" fill="none" stroke="currentColor"
+                                    stroke-width="3.5" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+                                </svg>
+                            </div>
+                            <div class="text-[21px] font-black -tracking-[0.02em] text-[#fbbf24]">{{
+                                peso2(kpiCashAdvance) }}</div>
+                            <div class="text-[11px] text-white/35">
+                                {{ cashAdvanceRows.length }} worker{{ cashAdvanceRows.length !== 1 ? 's' : '' }} ·
+                                inside deductions
+                            </div>
+                        </button>
                         <div
                             class="flex flex-[1.2] flex-col gap-[3px] rounded-[14px] border border-[#4ade80]/[0.22] bg-[#4ade80]/[0.08] px-[14px] py-3">
                             <div class="text-[10.5px] font-bold uppercase tracking-[0.1em] text-[#86efac]/60">Net payroll
@@ -1267,6 +1308,39 @@ async function reopenWorker(worker) {
                             <div class="text-[21px] font-black -tracking-[0.02em] text-white">{{ peso2(kpiNet) }}</div>
                             <div v-if="flaggedCount > 0" class="text-[11px] text-[#fca5a5]">
                                 {{ flaggedCount }} negative row{{ flaggedCount !== 1 ? 's' : '' }} excluded
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Cash advance tally - read line by line against the paper log -->
+                    <div v-if="showCashAdvance" class="border-b border-white/[0.07] bg-[#fbbf24]/[0.04] px-[22px] py-4">
+                        <div class="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                            <div class="text-[11px] font-bold uppercase tracking-[0.1em] text-[#fbbf24]/70">
+                                Cash advance tally · {{ weekLabel }}
+                            </div>
+                            <div class="text-[12px] text-white/40">Check each line against the paper log</div>
+                        </div>
+                        <div v-if="!cashAdvanceRows.length" class="text-[13px] text-white/35">
+                            No cash advances entered for this week yet.
+                        </div>
+                        <div v-else class="flex flex-col gap-[2px]">
+                            <div v-for="row in cashAdvanceRows" :key="row.id"
+                                class="flex items-center justify-between gap-4 rounded-[9px] px-[10px] py-[7px] odd:bg-white/[0.03]">
+                                <div class="flex items-center gap-2 text-[13px] text-white/80">
+                                    {{ row.name }}
+                                    <span v-if="row.committed"
+                                        class="rounded-full bg-[#4ade80]/[0.14] px-[7px] py-[1px] text-[10px] font-bold uppercase tracking-wider text-[#86efac]">
+                                        Committed
+                                    </span>
+                                </div>
+                                <div class="text-[13.5px] font-black tabular-nums text-[#fbbf24]">{{ peso2(row.amount)
+                                    }}</div>
+                            </div>
+                            <div
+                                class="mt-2 flex items-center justify-between gap-4 border-t border-white/[0.09] px-[10px] pt-[10px]">
+                                <div class="text-[12px] font-bold uppercase tracking-[0.1em] text-white/45">Total</div>
+                                <div class="text-[16px] font-black tabular-nums text-[#fbbf24]">{{ peso2(kpiCashAdvance)
+                                    }}</div>
                             </div>
                         </div>
                     </div>
@@ -1500,9 +1574,19 @@ async function reopenWorker(worker) {
                             Committing snapshots piece rates and hourly rates, so a later rate change never moves this
                             payroll.
                         </div>
-                        <div class="flex items-baseline gap-[10px]">
-                            <div class="text-[11px] font-bold uppercase tracking-[0.1em] text-white/35">Net payroll</div>
-                            <div class="text-[22px] font-black -tracking-[0.02em] text-[#4ade80]">{{ peso2(kpiNet) }}
+                        <div class="flex items-baseline gap-5">
+                            <button type="button" @click="showCashAdvance = !showCashAdvance"
+                                class="flex items-baseline gap-[8px] rounded-[9px] px-[9px] py-[5px] transition hover:bg-white/[0.06]">
+                                <div class="text-[11px] font-bold uppercase tracking-[0.1em] text-white/35">Cash advance
+                                </div>
+                                <div class="text-[16px] font-black -tracking-[0.02em] text-[#fbbf24]">{{
+                                    peso2(kpiCashAdvance) }}</div>
+                            </button>
+                            <div class="flex items-baseline gap-[10px]">
+                                <div class="text-[11px] font-bold uppercase tracking-[0.1em] text-white/35">Net payroll
+                                </div>
+                                <div class="text-[22px] font-black -tracking-[0.02em] text-[#4ade80]">{{ peso2(kpiNet) }}
+                                </div>
                             </div>
                         </div>
                     </div>
