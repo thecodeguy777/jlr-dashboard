@@ -1,5 +1,5 @@
 <template>
-    <div class="text-white">
+    <div class="touch-targets text-white">
         <!-- ============================================================ -->
         <!-- 1a — PHONE ENTRY                                             -->
         <!-- ============================================================ -->
@@ -10,7 +10,7 @@
                 <div class="flex items-center justify-between gap-3">
                     <div class="flex flex-col gap-[3px] min-w-0">
                         <div class="text-[19px] font-black tracking-[-.01em] leading-tight">Bodega Stock</div>
-                        <div class="text-xs text-white/40">Week start {{ weekLabel }}</div>
+                        <div class="text-xs text-white/40">Counted {{ weekLabel }}</div>
                     </div>
                     <input type="date" v-model="selectedDate"
                         class="shrink-0 bg-[rgba(74,222,128,.12)] border border-[rgba(74,222,128,.3)] text-[#86efac] text-[11px] font-bold px-2.5 py-1.5 rounded-full outline-none" />
@@ -91,7 +91,7 @@
                 style="bottom: calc(4rem + env(safe-area-inset-bottom)); background:linear-gradient(180deg,rgba(11,15,17,0) 0%,#0b0f11 26%)">
                 <div class="flex flex-col gap-0.5 flex-1 min-w-0">
                     <div class="text-[11px] font-bold tracking-[.1em] uppercase text-white/[.35]">
-                        Payout · {{ num(workerPcs(activeWorkerId)) }} pcs
+                        Value of count · {{ num(workerPcs(activeWorkerId)) }} pcs
                     </div>
                     <div class="text-[25px] font-black tracking-[-.02em] text-white leading-tight">
                         {{ peso(workerPayout(activeWorkerId)) }}
@@ -113,7 +113,7 @@
                 class="px-[22px] py-[18px] flex items-center justify-between gap-5 border-b border-white/[.07] bg-[#0d1214]">
                 <div class="flex flex-col gap-[3px]">
                     <div class="text-[18px] font-black tracking-[-.01em]">
-                        Bodega Stock — week start {{ weekLabel }}
+                        Bodega Stock — counted {{ weekLabel }}
                     </div>
                     <div class="text-xs text-white/40">
                         {{ loggedLabel }} · unsaved changes are kept until you press Save all
@@ -124,7 +124,7 @@
                         class="bg-white/[.04] border border-white/[.14] text-white/80 text-[13px] font-bold rounded-[11px] px-3.5 py-2.5 outline-none" />
                     <button @click="copyLastWeek" :disabled="isSaving || loading"
                         class="border border-white/[.14] bg-white/[.04] text-white/80 text-[13px] font-bold rounded-[11px] px-3.5 py-2.5 hover:bg-white/[.08] disabled:opacity-40">
-                        Copy last week
+                        Copy last count
                     </button>
                     <button @click="showPicker = !showPicker"
                         class="border border-[rgba(74,222,128,.35)] bg-[rgba(74,222,128,.12)] text-[#86efac] text-[13px] font-bold rounded-[11px] px-3.5 py-2.5 hover:bg-[rgba(74,222,128,.18)]">
@@ -184,7 +184,7 @@
                 <div
                     class="flex-[1.2] px-[15px] py-[13px] rounded-[14px] bg-[rgba(74,222,128,.08)] border border-[rgba(74,222,128,.22)] flex flex-col gap-1">
                     <div class="text-[11px] font-bold tracking-[.1em] uppercase text-[rgba(134,239,172,.6)]">
-                        Payroll for this cutoff
+                        Value of this count
                     </div>
                     <div class="text-2xl font-black text-white tracking-[-.02em]">{{ peso(grandPeso) }}</div>
                 </div>
@@ -203,7 +203,7 @@
                         <div class="w-3.5 h-0.5 rounded-sm" :style="{ background: colBarColor(p.category) }"></div>
                     </div>
                     <div class="text-[11px] font-bold tracking-[.08em] uppercase text-white/40 text-center">Pcs</div>
-                    <div class="text-[11px] font-bold tracking-[.08em] uppercase text-white/40 text-right">Payout</div>
+                    <div class="text-[11px] font-bold tracking-[.08em] uppercase text-white/40 text-right">Value</div>
                 </div>
 
                 <!-- Worker rows -->
@@ -232,7 +232,7 @@
                             </div>
                         </div>
                         <button @click="pendingRemoveId = wid" title="Remove this worker from the sheet"
-                            class="flex-none p-1 rounded-md text-white/25 opacity-0 group-hover:opacity-100 hover:text-red-400 hover:bg-white/[.06] focus:opacity-100">
+                            class="flex-none p-1 rounded-md text-white/25 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 hover:text-red-400 hover:bg-white/[.06] focus:opacity-100">
                             <X class="w-3.5 h-3.5" />
                         </button>
                     </div>
@@ -879,7 +879,7 @@ async function copyLastWeek() {
         previous = await latestCountBefore(supabase, selectedDate.value)
     } catch (err) {
         console.error('Failed to find the previous count:', err)
-        errorMsg.value = 'Could not load last week.'
+        errorMsg.value = 'Could not load the last count.'
         return
     }
     if (!previous) {
@@ -894,7 +894,7 @@ async function copyLastWeek() {
 
     if (error) {
         console.error('Failed to fetch last week stock:', error)
-        errorMsg.value = 'Could not load last week.'
+        errorMsg.value = 'Could not load the last count.'
         return
     }
 

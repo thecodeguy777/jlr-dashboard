@@ -1,5 +1,5 @@
 <template>
-    <div class="min-h-screen text-white">
+    <div class="text-white">
         <!-- Tab Bar -->
         <div class="flex justify-around border-b border-white/20 text-sm text-white/70">
             <button v-for="tab in tabs" :key="tab" @click="activeTab = tab" :class="[
@@ -11,7 +11,7 @@
         </div>
 
         <!-- Tab Content -->
-        <div class="p-6">
+        <div class="p-6 md:p-3 xl:p-6">
             <Suspense>
                 <template #default>
                     <component :is="currentComponent" />

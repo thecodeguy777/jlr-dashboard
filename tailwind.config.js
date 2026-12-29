@@ -1,4 +1,6 @@
 module.exports = {
+  // Touchscreens fake :hover on tap and leave it stuck
+  future: { hoverOnlyWhenSupported: true },
   content: [
     "./index.html",
     "./src/**/*.{vue,js,ts,jsx,tsx}",  // Make sure to scan these files for Tailwind classes

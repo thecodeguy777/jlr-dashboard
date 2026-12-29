@@ -3,19 +3,17 @@ import { ref, computed } from 'vue'
 import ProductPieChart from '../components/ProductPieChart.vue'
 import LineChart from '../components/LineChart.vue'
 import DeliveryTallySheet from '../components/DeliveryTallySheet.vue'
-import { localToday, weekRange, addDaysStr } from '@/lib/dateRanges'
+import { localToday, daysBetween } from '@/lib/dateRanges'
+import { periodLabel } from '@/lib/payrollPeriod'
 
-// week / day / mode are owned by Summary.vue so the URL can carry them; this
+// period / day / mode are owned by Summary.vue so the URL can carry them; this
 // view just passes them through to the shared tally sheet.
 const props = defineProps({
-    week: { type: String, default: () => localToday() },
+    period: { type: Object, required: true },
     day: { type: String, default: () => localToday() },
     mode: { type: String, default: 'day' } // 'day' (editable) | 'week' (read-only)
 })
 const emit = defineEmits(['update:day', 'update:mode'])
-
-// The shell owns the week, so Day mode may only roam inside it.
-const weekBounds = computed(() => weekRange(props.week))
 
 // The tally owns the network trip. It hands the anchor week's raw rows back on
 // every successful fetch, so the charts below are fed by that same fetch rather
@@ -33,11 +31,7 @@ function formatDay(dateStr, options) {
     return dt.toLocaleDateString(undefined, options)
 }
 
-const rangeLabel = computed(() => {
-    if (!weekData.value) return ''
-    const opts = { day: 'numeric', month: 'short' }
-    return `${formatDay(weekData.value.range.start, opts)} – ${formatDay(weekData.value.range.end, opts)}`
-})
+const rangeLabel = computed(() => (weekData.value ? periodLabel(weekData.value.range) : ''))
 
 const hasWeekRows = computed(() =>
     !!weekData.value &&
@@ -45,7 +39,7 @@ const hasWeekRows = computed(() =>
 )
 
 /* ---------------------------------------------------------------- charts */
-// Both charts describe the anchor WEEK, and are fed by the same fetch — no
+// Both charts describe the whole period, and are fed by the same fetch — no
 // independent date filtering.
 const deliverySourcePie = computed(() => {
     if (!weekData.value) return { labels: [], datasets: [{ data: [] }] }
@@ -68,9 +62,8 @@ const deliverySourcePie = computed(() => {
 const deliveryTrendLine = computed(() => {
     if (!weekData.value) return { labels: [], datasets: [] }
 
-    const { start } = weekData.value.range
-    const days = []
-    for (let i = 0; i < 7; i++) days.push(addDaysStr(start, i))
+    const { start, end } = weekData.value.range
+    const days = daysBetween(start, end)
 
     const inHouseMap = {}
     const subconMap = {}
@@ -130,8 +123,8 @@ const deliveryTrendLine = computed(() => {
         <!-- ============================================================ -->
         <!-- Delivery tally sheet                                         -->
         <!-- ============================================================ -->
-        <DeliveryTallySheet source="all" :week="props.week" :day="props.day" :mode="props.mode"
-            :day-min="weekBounds.start" :day-max="weekBounds.end"
+        <DeliveryTallySheet source="all" :period="props.period" :day="props.day" :mode="props.mode"
+            :day-min="props.period.start" :day-max="props.period.end"
             @update:day="emit('update:day', $event)" @update:mode="emit('update:mode', $event)"
             @loaded="onTallyLoaded" />
 
@@ -139,7 +132,7 @@ const deliveryTrendLine = computed(() => {
         <template v-if="hasWeekRows">
             <div class="rounded-2xl bg-white/5 p-6 xl:p-8">
                 <div class="text-[11px] font-bold tracking-[.1em] uppercase text-white/[.35] mb-2">
-                    Week {{ rangeLabel }}
+                    {{ rangeLabel }}
                 </div>
                 <ProductPieChart :data="deliverySourcePie" />
             </div>

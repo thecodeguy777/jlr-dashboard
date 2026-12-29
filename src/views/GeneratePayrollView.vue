@@ -1186,7 +1186,7 @@ async function reopenWorker(worker) {
 </script>
 
 <template>
-    <div class="text-white">
+    <div class="touch-targets text-white">
         <!-- Error State -->
         <div v-if="error" class="rounded-2xl border border-[#f87171]/30 bg-[#f87171]/[0.09] p-6 text-center">
             <h3 class="mb-2 text-lg font-bold text-[#fca5a5]">Error loading payroll</h3>
@@ -1240,7 +1240,7 @@ async function reopenWorker(worker) {
                             activeFilter === 'flag' ? 'border-[#4ade80] bg-[#4ade80]/[0.14] text-white' : 'border-white/10 bg-white/[0.04] text-white/55'
                         ]">Flagged {{ flaggedCount }}</button>
 
-                        <div class="relative ml-auto w-[240px]">
+                        <div class="relative ml-auto w-[180px] lg:w-[240px]">
                             <input type="text" v-model="searchQuery" placeholder="Search workers…"
                                 class="w-full rounded-full border border-white/10 bg-white/[0.04] px-4 py-2 text-[12.5px] font-bold text-white outline-none focus:border-[#4ade80]" />
                             <button v-if="searchQuery" @click="searchQuery = ''"
@@ -1249,7 +1249,7 @@ async function reopenWorker(worker) {
                     </div>
 
                     <!-- KPI cards -->
-                    <div class="flex gap-[10px] border-b border-white/[0.07] px-[22px] py-4">
+                    <div class="grid grid-cols-3 gap-[10px] border-b border-white/[0.07] px-[22px] py-4 lg:flex">
                         <div
                             class="flex flex-1 flex-col gap-[3px] rounded-[14px] border border-white/[0.07] bg-white/[0.04] px-[14px] py-3">
                             <div class="text-[10.5px] font-bold uppercase tracking-[0.1em] text-white/35">Piece pay</div>
@@ -1346,34 +1346,34 @@ async function reopenWorker(worker) {
 
                     <!-- Sheet -->
                     <div class="overflow-x-auto">
-                        <div class="min-w-[1094px]">
+                        <div class="min-w-[620px]">
                             <!-- Column heads -->
                             <div
-                                class="grid h-[42px] grid-cols-[150px_108px_88px_88px_96px_96px_92px_104px_112px_116px] items-center border-b border-white/10 bg-white/[0.02] px-[22px]">
-                                <div class="text-[10.5px] font-bold uppercase tracking-[0.08em] text-white/40">Worker
+                                class="pay-grid h-[42px] items-center border-b border-white/10 bg-white/[0.02] px-2 xl:px-[22px]">
+                                <div class="text-[10.5px] font-bold uppercase tracking-normal text-white/55 lg:tracking-[0.08em]">Worker
                                 </div>
-                                <div class="text-[10.5px] font-bold uppercase tracking-[0.08em] text-white/40">
+                                <div class="text-[10.5px] font-bold uppercase tracking-normal text-white/55 lg:tracking-[0.08em]">
                                     Deliveries</div>
                                 <div
-                                    class="text-center text-[10.5px] font-bold uppercase leading-tight tracking-[0.08em] text-white/40">
+                                    class="text-center text-[10.5px] font-bold uppercase leading-tight tracking-normal text-white/55 lg:tracking-[0.08em]">
                                     In-house<br>hrs</div>
                                 <div
-                                    class="text-center text-[10.5px] font-bold uppercase leading-tight tracking-[0.08em] text-white/40">
+                                    class="text-center text-[10.5px] font-bold uppercase leading-tight tracking-normal text-white/55 lg:tracking-[0.08em]">
                                     Asst<br>hrs</div>
                                 <div
-                                    class="text-right text-[10.5px] font-bold uppercase tracking-[0.08em] text-white/40">
+                                    class="hidden text-right text-[10.5px] font-bold uppercase tracking-normal text-white/55 lg:tracking-[0.08em] lg:block">
                                     Hours pay</div>
                                 <div
-                                    class="text-right text-[10.5px] font-bold uppercase tracking-[0.08em] text-white/40">
+                                    class="text-right text-[10.5px] font-bold uppercase tracking-normal text-white/55 lg:tracking-[0.08em]">
                                     Gross</div>
                                 <div
-                                    class="text-center text-[10.5px] font-bold uppercase tracking-[0.08em] text-white/40">
+                                    class="text-center text-[10.5px] font-bold uppercase tracking-normal text-white/55 lg:tracking-[0.08em]">
                                     Additions</div>
                                 <div
-                                    class="text-right text-[10.5px] font-bold uppercase tracking-[0.08em] text-white/40">
+                                    class="text-right text-[10.5px] font-bold uppercase tracking-normal text-white/55 lg:tracking-[0.08em]">
                                     Deductions</div>
                                 <div
-                                    class="text-right text-[10.5px] font-bold uppercase tracking-[0.08em] text-white/40">
+                                    class="text-right text-[10.5px] font-bold uppercase tracking-normal text-white/55 lg:tracking-[0.08em]">
                                     Net pay</div>
                                 <div></div>
                             </div>
@@ -1383,7 +1383,7 @@ async function reopenWorker(worker) {
                                 w.net < 0 ? 'bg-[#f87171]/[0.05]' : (hasNothingEntered(w) ? 'bg-[#fbbf24]/[0.03]' : '')
                             ]">
                                 <div
-                                    class="grid h-[60px] grid-cols-[150px_108px_88px_88px_96px_96px_92px_104px_112px_116px] items-center px-[22px]">
+                                    class="pay-grid min-h-[60px] items-center px-2 xl:px-[22px]">
                                     <!-- Worker -->
                                     <button @click="toggleRow(w)" class="flex items-center gap-2 text-left">
                                         <div
@@ -1408,7 +1408,7 @@ async function reopenWorker(worker) {
                                     </div>
 
                                     <!-- In-house hours -->
-                                    <div class="px-[6px]">
+                                    <div class="px-[3px] lg:px-[6px]">
                                         <input type="text" inputmode="decimal" placeholder="0" :disabled="!!w.confirmed_at"
                                             :value="draftValue(w.id, 'inhouse', w.regular_hours)"
                                             @input="editField(w, 'inhouse', $event.target.value)"
@@ -1419,7 +1419,7 @@ async function reopenWorker(worker) {
                                     </div>
 
                                     <!-- Assistant hours -->
-                                    <div class="px-[6px]">
+                                    <div class="px-[3px] lg:px-[6px]">
                                         <input type="text" inputmode="decimal" placeholder="0" :disabled="!!w.confirmed_at"
                                             :value="draftValue(w.id, 'assistant', w.assistant_hours)"
                                             @input="editField(w, 'assistant', $event.target.value)"
@@ -1429,8 +1429,8 @@ async function reopenWorker(worker) {
                                             ]" />
                                     </div>
 
-                                    <!-- Hours pay -->
-                                    <div class="pr-2 text-right text-[13.5px] font-bold"
+                                    <!-- Hours pay (hidden on an upright iPad, where it is already inside Gross) -->
+                                    <div class="hidden pr-2 lg:block text-right text-[13.5px] font-bold"
                                         :class="w.hours_pay ? 'text-[#93c5fd]' : 'text-white/25'">
                                         {{ w.hours_pay ? peso2(w.hours_pay) : '–' }}
                                     </div>
@@ -1442,7 +1442,7 @@ async function reopenWorker(worker) {
                                     </div>
 
                                     <!-- Additions -->
-                                    <div class="px-[6px]">
+                                    <div class="px-[3px] lg:px-[6px]">
                                         <input type="text" inputmode="decimal" placeholder="0" :disabled="!!w.confirmed_at"
                                             :value="draftValue(w.id, 'additions', w.allowances?.general)"
                                             @input="editField(w, 'additions', $event.target.value)"
@@ -1463,12 +1463,13 @@ async function reopenWorker(worker) {
 
                                     <!-- Commit -->
                                     <div class="flex flex-col items-end gap-[3px]">
-                                        <button @click="commitWorker(w)" :disabled="!!w.confirmed_at" :class="[
-                                            'whitespace-nowrap rounded-[9px] border px-3 py-[9px] text-[12px] font-black',
-                                            w.confirmed_at ? 'cursor-default border-[#4ade80]/30 bg-[#4ade80]/[0.12] text-[#86efac]' : 'border-[#16a34a] bg-[#16a34a] text-white'
-                                        ]">{{ w.confirmed_at ? '✓ Committed' : 'Commit' }}</button>
+                                        <div v-if="w.confirmed_at"
+                                            class="whitespace-nowrap rounded-[9px] border border-[#4ade80]/30 bg-[#4ade80]/[0.12] px-2 py-[5px] text-[12px] font-black text-[#86efac]">
+                                            ✓ Committed</div>
+                                        <button v-else @click="commitWorker(w)"
+                                            class="whitespace-nowrap rounded-[9px] border border-[#16a34a] bg-[#16a34a] px-3 py-[9px] text-[12px] font-black text-white">Commit</button>
                                         <button v-if="w.confirmed_at" @click="reopenWorker(w)"
-                                            class="text-[10.5px] font-bold text-white/35 hover:text-[#fbbf24]">
+                                            class="px-2 text-[12px] font-bold text-white/55 hover:text-[#fbbf24]">
                                             Reopen
                                         </button>
                                     </div>
@@ -1487,7 +1488,7 @@ async function reopenWorker(worker) {
 
                                 <!-- Expanded panels -->
                                 <div v-if="expandedId === w.id"
-                                    class="flex items-stretch gap-[14px] pb-5 pl-12 pr-[22px] pt-1">
+                                    class="flex flex-col items-stretch gap-[14px] px-3 pb-5 pt-1 lg:flex-row lg:pl-12 lg:pr-[22px]">
                                     <div
                                         class="flex flex-[1.35] flex-col gap-[10px] rounded-[14px] border border-white/[0.07] bg-white/[0.03] p-[14px]">
                                         <div class="text-[10.5px] font-bold uppercase tracking-[0.1em] text-white/35">
@@ -1599,7 +1600,7 @@ async function reopenWorker(worker) {
                     </div>
 
                     <div v-else
-                        class="relative flex h-[812px] max-h-[85vh] flex-col overflow-hidden rounded-[34px] border border-white/[0.12] bg-[#0b0f11]">
+                        class="relative flex h-[calc(100dvh-8.75rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] min-h-[420px] flex-col overflow-hidden rounded-[34px] border border-white/[0.12] bg-[#0b0f11]">
 
                         <!-- Queue header -->
                         <div
@@ -1802,3 +1803,17 @@ async function reopenWorker(worker) {
         </template>
     </div>
 </template>
+
+<style scoped>
+/* Upright iPad: nine columns, so Net pay and Commit stay on screen without scrolling. */
+.pay-grid {
+    display: grid;
+    grid-template-columns: minmax(78px, 1.4fr) minmax(70px, 1fr) 58px 58px minmax(62px, 1fr) 62px minmax(66px, 1fr) minmax(74px, 1.1fr) 92px;
+}
+
+@media (min-width: 1024px) {
+    .pay-grid {
+        grid-template-columns: minmax(130px, 1.5fr) minmax(92px, 1fr) 80px 80px minmax(82px, 1fr) minmax(82px, 1fr) 84px minmax(96px, 1fr) minmax(96px, 1fr) 112px;
+    }
+}
+</style>

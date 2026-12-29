@@ -3,16 +3,18 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 import { supabase } from '../lib/supabase'
 import { localToday, weekRange, addDaysStr } from '@/lib/dateRanges'
+import { periodLabel } from '@/lib/payrollPeriod'
 import { loadSubconPrices, resolveSubconPrice } from '@/lib/subconPricing'
 
 // Two shapes, one sheet:
 //   standalone (default) — Day|Week toggle, day stepper, summary cards, week
-//     totals. week/day/mode may be owned by a parent (Summary.vue puts them in
+//     totals. period/day/mode may be owned by a parent (Summary.vue puts them in
 //     the URL) or kept local to a tab.
 //   embedded — one fixed day, no date controls at all. Several of these stack
 //     up to rebuild the old per-date layout with editable grids.
 const props = defineProps({
-    week: { type: String, default: '' },
+    // Payroll period { start, end, count, days } from resolveReportPeriod
+    period: { type: Object, default: null },
     day: { type: String, default: () => localToday() },
     mode: { type: String, default: 'day' }, // 'day' (editable) | 'week' (read-only)
     source: { type: String, default: 'all' }, // 'all' | 'inhouse' | 'subcon'
@@ -108,8 +110,8 @@ function formatDay(dateStr, options) {
 // An embedded sheet is always the editable day grid; there is no toggle.
 const isDayMode = computed(() => props.embedded || props.mode === 'day')
 
-// A parent that does not own a week leaves the anchor week to follow `day`.
-const hasWeekProp = computed(() => /^\d{4}-\d{2}-\d{2}$/.test(props.week || ''))
+// A parent that does not own a period leaves the anchor week to follow `day`.
+const hasPeriod = computed(() => !!props.period)
 
 // The payroll week [S-7..S-1] that CONTAINS a given day: snap day+1 forward to
 // Saturday, so a Saturday lands at the start of its own week rather than the
@@ -118,9 +120,7 @@ function weekOfDay(dateStr) {
     return weekRange(addDaysStr(dateStr, 1))
 }
 
-const range = computed(() =>
-    (props.mode === 'day' || !hasWeekProp.value) ? weekOfDay(props.day) : weekRange(props.week)
-)
+const range = computed(() => props.period || weekOfDay(props.day))
 
 // Embedded sheets only ever need their own day, so that is all they ask for.
 const fetchWindow = computed(() =>
@@ -129,13 +129,8 @@ const fetchWindow = computed(() =>
         : { start: range.value.start, end: range.value.end }
 )
 
-const weekLabel = computed(() =>
-    formatDay(range.value.saturday, { day: 'numeric', month: 'short', year: 'numeric' })
-)
-
 const rangeLabel = computed(() => {
-    const opts = { day: 'numeric', month: 'short' }
-    return `${formatDay(range.value.start, opts)} – ${formatDay(range.value.end, opts)}`
+    return periodLabel(range.value)
 })
 
 const dayLabel = computed(() =>
@@ -150,7 +145,7 @@ const embeddedDateLabel = computed(() =>
 // In Week mode the day stepper is still the only way to move the anchor week
 // when the parent does not own one. An embedded sheet never shows it.
 const showDayControls = computed(() =>
-    !props.embedded && (props.mode === 'day' || !hasWeekProp.value)
+    !props.embedded && (props.mode === 'day' || !hasPeriod.value)
 )
 
 // Unique per instance: several sheets can be on the page at once.
@@ -191,6 +186,8 @@ async function fetchRange() {
     errorMsg.value = ''
     notice.value = ''
     const { start, end } = fetchWindow.value
+    // Stepping quickly starts several loads; a late one must not fill another period.
+    const isStale = () => fetchWindow.value.start !== start || fetchWindow.value.end !== end
 
     try {
         const [prodRes, workerRes, subRes, inRes, subDelRes, priceIndex] = await Promise.all([
@@ -227,6 +224,8 @@ async function fetchRange() {
             showSubcon.value ? loadSubconPrices() : Promise.resolve({})
         ])
 
+        if (isStale()) return
+
         const err = prodRes.error || workerRes.error || subRes.error || inRes.error || subDelRes.error
         if (err) {
             console.error('Delivery tally fetch error:', err)
@@ -261,9 +260,9 @@ async function fetchRange() {
         })
     } catch (error) {
         console.error('Delivery tally fetch error:', error)
-        errorMsg.value = `Could not load deliveries: ${error?.message || error}`
+        if (!isStale()) errorMsg.value = `Could not load deliveries: ${error?.message || error}`
     } finally {
-        loading.value = false
+        if (!isStale()) loading.value = false
     }
 }
 
@@ -748,14 +747,14 @@ async function saveAll() {
             <div class="flex flex-col gap-[3px] min-w-0">
                 <div class="text-[18px] font-black tracking-[-.01em]">
                     <template v-if="isDayMode">{{ sourceTitle }} — {{ dayLabel }}</template>
-                    <template v-else>{{ sourceTitle }} — week ending {{ weekLabel }}</template>
+                    <template v-else>{{ sourceTitle }} — {{ rangeLabel }}</template>
                 </div>
                 <div class="text-xs text-white/40">
                     <template v-if="isDayMode">
-                        Week {{ rangeLabel }} · each cell is that day's total
+                        {{ rangeLabel }} · each cell is that day's total
                     </template>
                     <template v-else>
-                        {{ rangeLabel }} · read-only tally
+                        Read-only tally
                     </template>
                     · {{ rowCount }} {{ rowCount === 1 ? 'row' : 'rows' }}
                 </div>
@@ -769,7 +768,7 @@ async function saveAll() {
                         :class="props.mode === m
                             ? 'bg-[rgba(74,222,128,.14)] text-[#86efac]'
                             : 'bg-white/[.04] text-white/60 hover:bg-white/[.08]'">
-                        {{ m === 'day' ? 'Day' : 'Week' }}
+                        {{ m === 'day' ? 'Day' : 'Period' }}
                     </button>
                 </div>
 
@@ -900,7 +899,7 @@ async function saveAll() {
                 <div class="text-2xl font-black text-white tracking-[-.02em] tabular-nums">{{ peso(grandValue) }}
                 </div>
                 <div v-if="isDayMode" class="text-[11px] font-bold text-white/[.35] tabular-nums">
-                    Week to date {{ peso(weekGrandValue) }} · {{ num(weekGrandPcs) }} pcs
+                    Period to date {{ peso(weekGrandValue) }} · {{ num(weekGrandPcs) }} pcs
                 </div>
             </div>
         </div>
@@ -945,7 +944,7 @@ async function saveAll() {
                     </div>
                     <button v-if="entityStatus(key) === 'empty'" @click="removeFromSheet(key)"
                         title="Take this row off the sheet" aria-label="Take this row off the sheet"
-                        class="flex-none p-1 rounded-md text-white/25 opacity-0 group-hover:opacity-100 hover:text-red-400 hover:bg-white/[.06] focus:opacity-100">
+                        class="flex-none p-1 rounded-md text-white/25 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 hover:text-red-400 hover:bg-white/[.06] focus:opacity-100">
                         <X class="w-3.5 h-3.5" />
                     </button>
                 </div>
@@ -1026,7 +1025,7 @@ async function saveAll() {
 
             <div v-if="!weekRows.length && !errorMsg"
                 class="px-[22px] py-10 text-center text-white/30 italic text-sm">
-                No deliveries this week.
+                No deliveries in this period.
             </div>
 
             <!-- Product totals -->

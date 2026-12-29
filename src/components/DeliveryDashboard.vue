@@ -2,11 +2,13 @@
 import { ref, watch, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { supabase } from '../lib/supabase'
-import { localToday, weekRange } from '../lib/dateRanges'
+import { localToday, addDaysStr } from '../lib/dateRanges'
+import { resolveReportPeriod, periodLabel } from '../lib/payrollPeriod'
 import { loadSubconPrices, resolveSubconPrice } from '../lib/subconPricing'
 import DeliveryForm from './DeliveryForm.vue'
 import DeliveryCard from './DeliveryCard.vue'
 import SummaryCard from './SummaryCard.vue'
+import PeriodStepper from './PeriodStepper.vue'
 import { Plus, } from 'lucide-vue-next'
 
 // Routing
@@ -20,9 +22,10 @@ const isLoading = ref(false)
 const errorMsg = ref('')
 const deliveryTypeFilter = ref('all')
 
-// Date & Week
-const selectedSaturday = ref(weekRange(localToday()).saturday)
-const selectedWeekRange = computed(() => weekRange(selectedSaturday.value))
+// Payroll period: from one stock count to the day before the next, same as Payroll
+const defaultDate = localToday()
+const selectedDate = ref(defaultDate)
+const period = ref(null)
 
 // Data
 const products = ref([])
@@ -34,7 +37,6 @@ const deliveries = ref([])
 // URL State
 const FILTERS = ['all', 'inhouse', 'subcon']
 const DEFAULT_FILTER = 'all'
-const defaultSaturday = weekRange(localToday()).saturday
 
 // Read once at setup — the refs drive all state from here on, so no route watcher.
 function initFromQuery() {
@@ -43,7 +45,7 @@ function initFromQuery() {
   const filter = Array.isArray(q.filter) ? q.filter[0] : q.filter
 
   if (typeof week === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(week)) {
-    selectedSaturday.value = weekRange(week).saturday
+    selectedDate.value = week
   }
   if (FILTERS.includes(filter)) deliveryTypeFilter.value = filter
 }
@@ -51,7 +53,7 @@ function initFromQuery() {
 function syncQuery() {
   const query = { ...route.query }
 
-  if (selectedSaturday.value !== defaultSaturday) query.week = selectedSaturday.value
+  if (selectedDate.value !== defaultDate) query.week = selectedDate.value
   else delete query.week
 
   if (deliveryTypeFilter.value === DEFAULT_FILTER) delete query.filter
@@ -194,13 +196,7 @@ onUnmounted(() => {
   }
 })
 
-watch(selectedSaturday, async (val) => {
-  // Snap first; the re-assignment re-runs this watcher with the snapped value.
-  const snapped = weekRange(val).saturday
-  if (snapped !== val) {
-    selectedSaturday.value = snapped
-    return
-  }
+watch(selectedDate, async () => {
   syncQuery()
   await refreshWeek()
 })
@@ -208,10 +204,6 @@ watch(selectedSaturday, async (val) => {
 watch(deliveryTypeFilter, syncQuery)
 
 // Utilities
-function snapToSaturday() {
-  selectedSaturday.value = weekRange(selectedSaturday.value).saturday
-}
-
 function formatDateHeading(dateStr) {
   const d = new Date(dateStr + 'T00:00:00')
   if (isNaN(d.getTime())) return dateStr
@@ -231,23 +223,35 @@ function initFormData() {
 }
 
 // Data Fetching
+let latestLoad = 0
+
 async function refreshWeek(options = {}) {
-  const { start, end } = selectedWeekRange.value
+  // Stepping quickly starts several loads; only the last one may fill the page.
+  const load = ++latestLoad
   // Realtime-driven refreshes pass { silent: true } so bursts never flash a spinner.
   const silent = options?.silent === true
   if (!silent) isLoading.value = true
   try {
-    await fetchDeliveriesForWeek(start, end)
+    const next = await resolveReportPeriod(supabase, selectedDate.value)
+    await fetchDeliveriesForPeriod(next, load)
+  } catch (error) {
+    console.error('Error resolving the payroll period:', error)
+    if (load === latestLoad) errorMsg.value = 'Could not load this period. Check the connection and retry.'
   } finally {
-    if (!silent) isLoading.value = false
+    // A silent refresh may have replaced a visible one, so the last load always clears it.
+    if (load === latestLoad) isLoading.value = false
   }
 }
 
-async function fetchDeliveriesForWeek(start, end) {
+async function fetchDeliveriesForPeriod(next, load) {
+  const { start, end } = next
   const [inhouseResult, subconResult] = await Promise.all([
     supabase.from('deliveries').select('*, workers(*), products(*)').gte('delivery_date', start).lte('delivery_date', end),
     supabase.from('subcon_deliveries').select('*, subcontractors(*), products(*)').gte('delivery_date', start).lte('delivery_date', end)
   ])
+
+  if (load !== latestLoad) return
+  period.value = next
 
   const failed = []
   if (inhouseResult.error) {
@@ -315,7 +319,11 @@ async function handleSubmit(delivery) {
       return
     }
 
-    await refreshWeek()
+    // Show the period the delivery went into, or it would look like it was not saved.
+    const { start, end } = period.value || {}
+    const date = delivery.delivery_date
+    if (start && (date < start || date > end)) selectedDate.value = addDaysStr(date, 1)
+    else await refreshWeek()
     resetForm()
   } finally {
     isSubmitting.value = false
@@ -341,10 +349,10 @@ async function handleDelete(id) {
 
 
 <template>
-  <div class="flex flex-col min-h-screen text-white font-sans">
+  <div class="touch-targets flex flex-col text-white font-sans pb-20">
 
     <!-- Summary Cards -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 p-6">
+    <div class="grid grid-cols-3 gap-2 sm:gap-4 p-6 pb-4">
       <SummaryCard title="Single-Walled" :value="totalSingleWalledDelivered" color="blue" />
       <SummaryCard title="Double-Walled" :value="totalDoubleWalledDelivered" color="purple" />
       <SummaryCard title="Total" :value="totalDeliveries" color="green" icon="📊" />
@@ -361,13 +369,8 @@ async function handleDelete(id) {
     </div>
 
     <!-- Date Picker and Filter -->
-    <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 px-6 py-4">
-      <div class="flex items-center gap-2">
-        <label for="week-select" class="text-sm text-gray-400">Select Week:</label>
-        <input id="week-select" type="date" v-model="selectedSaturday" @change="snapToSaturday"
-          class="min-h-[44px] bg-gray-800 text-white border border-gray-600 rounded px-3 py-2" />
-      </div>
-      <p class="text-sm text-gray-400 italic">Week: {{ selectedWeekRange.start }} to {{ selectedWeekRange.end }}</p>
+    <div class="px-6 pb-4 sm:flex">
+      <PeriodStepper v-model="selectedDate" :period="period" />
     </div>
 
     <!-- Filter Buttons -->
@@ -383,7 +386,7 @@ async function handleDelete(id) {
     <!-- No Deliveries Message -->
     <div v-if="!isLoading && Array.isArray(groupedDeliveries) && groupedDeliveries.length === 0"
       class="text-center text-gray-400 italic mt-8">
-      No deliveries found for this week.
+      No deliveries for {{ period ? periodLabel(period) : 'this period' }}.
     </div>
 
     <!-- Main Section -->
@@ -427,7 +430,7 @@ async function handleDelete(id) {
 
     <!-- Floating Action Button -->
     <button @click="handleNewEntry"
-      class="fixed right-6 bottom-20 z-50 flex items-center gap-2 bg-green-600 hover:bg-green-700 text-white font-bold px-6 py-3 rounded-full shadow-lg transition duration-200 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-green-400">
+      class="fixed right-6 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-6 z-40 flex items-center gap-2 bg-green-600 hover:bg-green-700 text-white font-bold px-6 py-3 rounded-full shadow-lg transition duration-200 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-green-400">
       <Plus class="w-5 h-5 text-white" />
       <span class="text-sm sm:text-base">Add Delivery</span>
     </button>

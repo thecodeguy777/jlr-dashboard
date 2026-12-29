@@ -1,5 +1,5 @@
 <template>
-    <div class="min-h-screen text-white p-6 pb-32">
+    <div class="touch-targets text-white p-6 pb-32">
         <!-- View As Selector (Admin Only) -->
         <ViewAsSelector @viewChanged="fetchTransactions" />
 
@@ -318,7 +318,7 @@
 
         <!-- Add Transaction FAB -->
         <button @click="openModal()"
-            class="fixed right-6 bottom-20 z-50 flex items-center gap-2 bg-green-600 hover:bg-green-700 text-white font-bold px-6 py-3 rounded-full shadow-lg transition duration-200 active:scale-95">
+            class="fixed right-6 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-6 z-40 flex items-center gap-2 bg-green-600 hover:bg-green-700 text-white font-bold px-6 py-3 rounded-full shadow-lg transition duration-200 active:scale-95">
             <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24"
                 stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />

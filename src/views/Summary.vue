@@ -2,7 +2,9 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { supabase } from '@/lib/supabase'
-import { localToday, weekRange } from '@/lib/dateRanges'
+import { localToday } from '@/lib/dateRanges'
+import { resolveReportPeriod, periodLabel } from '@/lib/payrollPeriod'
+import PeriodStepper from '@/components/PeriodStepper.vue'
 import InHouseTab from './InHouseTab.vue'
 import SubcontractorTab from './SubcontractorTab.vue'
 import SummaryTab from './SummaryTab.vue'
@@ -19,7 +21,9 @@ const tabComponents = {
 const activeTab = ref('Summary')
 
 // Gross Sales functionality
-const selectedSaturday = ref(localToday())
+// Any date; the payroll period around it comes from the stock counts, same as Payroll.
+const selectedDate = ref(localToday())
+const period = ref(null)
 const grossSalesTotal = ref({ all: 0, inhouse: 0, subcon: 0 })
 const grossCostTotal = ref({ all: 0, inhouse: 0, subcon: 0 })
 const profitTotal = ref({ all: 0, inhouse: 0, subcon: 0 })
@@ -44,7 +48,7 @@ const TAB_TO_SLUG = { 'Summary': 'summary', 'In-house': 'inhouse', 'Subcon': 'su
 const DEFAULT_SALES_VIEW = 'all'
 const DEFAULT_TAB = 'Summary'
 const DEFAULT_MODE = 'day'
-const defaultSaturday = weekRange(localToday()).saturday
+const defaultDate = localToday()
 const defaultDay = localToday()
 
 // Read once at setup — the refs drive all state from here on, so no route watcher.
@@ -57,7 +61,7 @@ function initFromQuery() {
   const mode = Array.isArray(q.mode) ? q.mode[0] : q.mode
 
   if (typeof week === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(week)) {
-    selectedSaturday.value = weekRange(week).saturday
+    selectedDate.value = week
   }
   if (typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day)) {
     selectedDay.value = day
@@ -70,8 +74,8 @@ function initFromQuery() {
 function syncQuery() {
   const query = { ...route.query }
 
-  if (selectedSaturday.value === defaultSaturday) delete query.week
-  else query.week = selectedSaturday.value
+  if (selectedDate.value === defaultDate) delete query.week
+  else query.week = selectedDate.value
 
   if (salesView.value === DEFAULT_SALES_VIEW) delete query.view
   else query.view = salesView.value
@@ -92,36 +96,16 @@ function syncQuery() {
 }
 
 // The page has one date control, so SummaryTab's day has to live inside the
-// week it picks: today when that falls in range, otherwise the week's first day.
-function clampDayToWeek() {
-  const { start, end } = weekRange(selectedSaturday.value)
+// period it picks: today when that falls in range, otherwise the period's first day.
+function clampDayToPeriod({ start, end }) {
   if (selectedDay.value >= start && selectedDay.value <= end) return
   const today = localToday()
   selectedDay.value = (today >= start && today <= end) ? today : start
 }
 
 initFromQuery()
-// Snap before the watcher exists so the initial normalisation cannot double-fetch.
-selectedSaturday.value = weekRange(selectedSaturday.value).saturday
-clampDayToWeek()
 
-const week = computed(() => weekRange(selectedSaturday.value))
-
-// 'yyyy-MM-dd' -> local Date, never UTC-shifted
-function formatDay(dateStr, options) {
-  const dt = new Date(String(dateStr) + 'T00:00:00')
-  if (isNaN(dt.getTime())) return dateStr
-  return dt.toLocaleDateString(undefined, options)
-}
-
-const weekLabel = computed(() =>
-  formatDay(selectedSaturday.value, { month: 'short', day: 'numeric', year: 'numeric' })
-)
-
-const weekRangeLabel = computed(() => {
-  const opts = { day: 'numeric', month: 'short' }
-  return `${formatDay(week.value.start, opts)} – ${formatDay(week.value.end, opts)}`
-})
+const rangeLabel = computed(() => (period.value ? periodLabel(period.value) : ''))
 
 const scopeLabel = computed(() => {
   if (salesView.value === 'inhouse') return 'In-house only'
@@ -158,17 +142,28 @@ function sumCosts(rows = [], type = 'inhouse') {
   }, 0)
 }
 
+let latestLoad = 0
+
 async function fetchGrossSales() {
+  // Stepping quickly starts several loads; only the last one may fill the page.
+  const load = ++latestLoad
   loading.value = true
   errorMsg.value = ''
-  const { start, end } = weekRange(selectedSaturday.value)
 
   try {
+    const next = await resolveReportPeriod(supabase, selectedDate.value)
+    if (load !== latestLoad) return
+    clampDayToPeriod(next)
+    period.value = next
+    hasData.value = false
+    const { start, end } = next
+
     // Fetch client prices for sales calculation
     const { data: clientPrices, error: priceErr } = await supabase
       .from('client_product_prices')
       .select('product_id, price')
 
+    if (load !== latestLoad) return
     if (priceErr) {
       console.error('Price fetch error:', priceErr)
       errorMsg.value = `Could not load client prices: ${priceErr.message}`
@@ -195,6 +190,7 @@ async function fetchGrossSales() {
       .gte('delivery_date', start)
       .lte('delivery_date', end)
 
+    if (load !== latestLoad) return
     if (inErr || subErr) {
       console.error('Delivery fetch error:', inErr || subErr)
       errorMsg.value = `Could not load deliveries: ${(inErr || subErr).message}`
@@ -231,21 +227,14 @@ async function fetchGrossSales() {
     hasData.value = true
   } catch (error) {
     console.error('Error fetching financial data:', error)
-    errorMsg.value = `Could not load financial data: ${error?.message || error}`
+    if (load === latestLoad) errorMsg.value = `Could not load financial data: ${error?.message || error}`
   } finally {
-    loading.value = false
+    if (load === latestLoad) loading.value = false
   }
 }
 
 // Watchers and lifecycle
-watch(selectedSaturday, async (value) => {
-  // Snapping re-triggers this watcher; the snapped run is the one that fetches.
-  const snapped = weekRange(value).saturday
-  if (snapped !== value) {
-    selectedSaturday.value = snapped
-    return
-  }
-  clampDayToWeek()
+watch(selectedDate, async () => {
   syncQuery()
   await fetchGrossSales()
 })
@@ -255,12 +244,12 @@ watch(activeTab, syncQuery)
 watch(selectedDay, syncQuery)
 watch(summaryMode, syncQuery)
 
-// The shell owns the week for every tab. SummaryTab additionally gets the
+// The shell owns the period for every tab. SummaryTab additionally gets the
 // day/mode it drives through the URL, v-model-ish.
 const tabBindings = computed(() => {
-  if (activeTab.value !== 'Summary') return { week: selectedSaturday.value }
+  if (activeTab.value !== 'Summary') return { period: period.value }
   return {
-    week: selectedSaturday.value,
+    period: period.value,
     day: selectedDay.value,
     mode: summaryMode.value,
     'onUpdate:day': (value) => { selectedDay.value = value },
@@ -296,16 +285,10 @@ onMounted(fetchGrossSales)
       <div class="min-w-0">
         <h1 class="text-[22px] font-black tracking-[-.02em]">Summary</h1>
         <p class="text-xs text-white/40">
-          Week of {{ weekRangeLabel }} · week ending {{ weekLabel }}
+          Sales and deliveries for one payroll period
         </p>
       </div>
-      <div class="flex items-center gap-2.5">
-        <label for="summary-week" class="text-[13px] font-bold text-white/55 whitespace-nowrap">
-          Week ending
-        </label>
-        <input id="summary-week" type="date" v-model="selectedSaturday"
-          class="bg-white/[.04] border border-white/[.14] text-white/80 text-[13px] font-bold rounded-[11px] px-3.5 min-h-[44px] outline-none focus-visible:ring-2 focus-visible:ring-green-400" />
-      </div>
+      <PeriodStepper v-model="selectedDate" :period="period" />
     </div>
 
     <!-- Fetch Error Banner -->
@@ -326,7 +309,7 @@ onMounted(fetchGrossSales)
         class="px-[22px] py-[15px] border-b border-white/[.07] bg-[#0d1214] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div class="min-w-0">
           <div class="text-[15px] font-black tracking-[-.01em]">Gross sales</div>
-          <div class="text-xs text-white/40">{{ scopeLabel }} · week ending {{ weekLabel }}</div>
+          <div class="text-xs text-white/40">{{ scopeLabel }}<template v-if="rangeLabel"> · {{ rangeLabel }}</template></div>
         </div>
         <div class="flex gap-2">
           <button v-for="type in ['all', 'inhouse', 'subcon']" :key="type" @click="salesView = type"
@@ -446,7 +429,7 @@ onMounted(fetchGrossSales)
 
     <!-- Tab Contents -->
     <div>
-      <KeepAlive>
+      <KeepAlive v-if="period">
         <component :is="tabComponents[activeTab]" v-bind="tabBindings" />
       </KeepAlive>
     </div>

@@ -1,38 +1,35 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useUserStore } from '@/stores/useUserStore'
 
-import Home from '@/views/Home.vue'
-import Summary from '@/views/Summary.vue'
-import Deliveries from '@/components/DeliveryDashboard.vue'
-import Unauthorized from '@/views/Unauthorized.vue'
-import Account from '@/views/Account.vue'
+const Home = () => import('@/views/Home.vue')
+const Summary = () => import('@/views/Summary.vue')
+const Deliveries = () => import('@/components/DeliveryDashboard.vue')
+const Unauthorized = () => import('@/views/Unauthorized.vue')
+const Account = () => import('@/views/Account.vue')
 import Login from '@/views/Login.vue'
-import ShareableReport from '@/views/ShareableReport.vue'
-import QuickPickupLog from '@/views/QuickPickupLog.vue'
-import ComponentShowcase from '@/views/ComponentShowcase.vue'
+const ShareableReport = () => import('@/views/ShareableReport.vue')
+const QuickPickupLog = () => import('@/views/QuickPickupLog.vue')
+const ComponentShowcase = () => import('@/views/ComponentShowcase.vue')
 
 // 👇 NEW dashboard views
-import AdminDashboard from '@/views/AdminDashboard.vue'
-import ExecutiveDashboard from '@/views/ExecutiveDashboard.vue'
-import EmployeeAdminDashboard from '@/views/EmployeeAdminDashboard.vue'
-import EmployeeDashboard from '@/views/EmployeePayout.vue'
-import AdminPayouts from '@/views/AdminPayouts.vue'
-import EmployeePayout from '@/views/EmployeePayout.vue'
-import GeneratePayouts from '@/views/GeneratePayouts.vue'
-import SubconDeliveryForm from '../views/SubconDeliveryForm.vue'
-import CashTracker from '../views/CashTracker.vue'
-import NewSummary from '@/views/NewSummary.vue'
-import EmployeePayroll from '@/views/EmployeePayroll.vue'
-import MyPayroll from '@/views/MyPayroll.vue'
-import CompanyLoans from '@/views/CompanyLoans.vue'
-import SavingsSummary from '@/views/SavingsSummary.vue'
-import CompanySavings from '@/views/CompanySavings.vue'
-import EmployeeSavingsTable from '@/views/EmployeeSavingsTable.vue'
-import SummaryTab from '../views/SummaryTab.vue'
-import Settings from '../views/Settings.vue'
-import PayrollEditor from '@/components/PayrollEditor.vue'
-import GeneratePayrollView from '@/views/GeneratePayrollView.vue'
-import ReturnsView from '@/views/ReturnsView.vue'
+const AdminDashboard = () => import('@/views/AdminDashboard.vue')
+const ExecutiveDashboard = () => import('@/views/ExecutiveDashboard.vue')
+const EmployeeDashboard = () => import('@/views/EmployeePayout.vue')
+const EmployeePayout = () => import('@/views/EmployeePayout.vue')
+const GeneratePayouts = () => import('@/views/GeneratePayouts.vue')
+const SubconDeliveryForm = () => import('../views/SubconDeliveryForm.vue')
+const CashTracker = () => import('../views/CashTracker.vue')
+const NewSummary = () => import('@/views/NewSummary.vue')
+const EmployeePayroll = () => import('@/views/EmployeePayroll.vue')
+const MyPayroll = () => import('@/views/MyPayroll.vue')
+const CompanyLoans = () => import('@/views/CompanyLoans.vue')
+const SavingsSummary = () => import('@/views/SavingsSummary.vue')
+const CompanySavings = () => import('@/views/CompanySavings.vue')
+const EmployeeSavingsTable = () => import('@/views/EmployeeSavingsTable.vue')
+const Settings = () => import('../views/Settings.vue')
+const PayrollEditor = () => import('@/components/PayrollEditor.vue')
+const GeneratePayrollView = () => import('@/views/GeneratePayrollView.vue')
+const ReturnsView = () => import('@/views/ReturnsView.vue')
 
 const routes = [
   { path: '/', component: Home },

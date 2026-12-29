@@ -1,3 +1,41 @@
 @tailwind base;
 @tailwind components;
-@tailwind utilities;    
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent; /* every control has its own pressed state below */
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior: none;
+  }
+
+  button,
+  a,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+
+  button {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  button:not(:disabled):active {
+    opacity: 0.75;
+  }
+}
+
+/* Phones and iPads only; a mouse keeps the compact desktop sizes. */
+@media (pointer: coarse) {
+  /* iOS zooms the page into any field smaller than 16px and does not zoom back out. */
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  /* Opt-in per screen, so toggles and icon chips elsewhere are not stretched. */
+  .touch-targets :is(button, select, input:not([type="checkbox"]):not([type="radio"])) {
+    min-height: 44px;
+  }
+}

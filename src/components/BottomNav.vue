@@ -1,73 +1,60 @@
 <template>
-    <nav
-        class="fixed bottom-0 left-0 right-0 z-50 bg-white/10 backdrop-blur-md border-t border-white/10 shadow-xl flex justify-around items-center min-h-16 pb-[env(safe-area-inset-bottom)]">
-        <!-- Home -->
-        <button @click="goToHomeDashboard" class="flex flex-col items-center justify-center text-xs">
-            <Home class="w-5 h-5" />
-            <span class="mt-0.5">Home</span>
-        </button>
-
-        <!-- Executive Dashboard (Executive Only) -->
-        <router-link v-if="userStore.role === 'executive'" to="/executive" v-slot="{ isActive }">
-            <div
-                :class="['flex flex-col items-center justify-center text-xs', { 'text-purple-400 font-semibold': isActive }]">
-                <BarChart class="w-5 h-5" />
-                <span class="mt-0.5">Dashboard</span>
-            </div>
-        </router-link>
-
-        <!-- Summary (Admin Only) -->
-        <router-link v-if="userStore.role === 'admin'" to="/summary" v-slot="{ isActive }">
-            <div
-                :class="['flex flex-col items-center justify-center text-xs', { 'text-green-400 font-semibold': isActive }]">
-                <BarChart class="w-5 h-5" />
-                <span class="mt-0.5">Summary</span>
-            </div>
-        </router-link>
-
-        <!-- Floating Log Button (Admin + Employee Admin) -->
-        <router-link v-if="['admin', 'employee_admin'].includes(userStore.role)" to="/deliveries" v-slot="{ isActive }">
-            <div class="relative -top-6">
-                <div
-                    :class="['w-14 h-14 rounded-full flex items-center justify-center shadow-lg transition-all', isActive ? 'bg-green-600' : 'bg-green-500 hover:bg-green-600']">
-                    <Plus class="w-6 h-6 text-white" />
-                </div>
-            </div>
-        </router-link>
-
-        <!-- Alerts (Admin Only) -->
-        <router-link v-if="userStore.role === 'admin'" to="/cashtracker" v-slot="{ isActive }">
-            <div
-                :class="['flex flex-col items-center justify-center text-xs', { 'text-green-400 font-semibold': isActive }]">
-                <Bell class="w-5 h-5" />
-                <span class="mt-0.5">Transactions</span>
-            </div>
-        </router-link>
-
-        <!-- Account (Everyone) -->
-        <button @click="userStore.openAccountModal" class="flex flex-col items-center justify-center text-xs">
-            <User class="w-5 h-5" />
-            <span class="mt-0.5">Account</span>
-        </button>
+    <!-- Bottom bar on phones, side rail from iPad up (labels sit beside the icons on wide screens) -->
+    <nav aria-label="Main" class="app-nav fixed inset-x-0 bottom-0 z-50 flex items-stretch border-t border-white/10 bg-[#0d1214]
+        pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]
+        md:static md:shrink-0 md:w-[calc(80px+env(safe-area-inset-left))] md:flex-col md:gap-1 md:border-t-0 md:border-r md:px-2 md:pt-3
+        md:pl-[calc(0.5rem+env(safe-area-inset-left))] xl:w-[208px] xl:px-3">
+        <component :is="item.to ? 'router-link' : 'button'" v-for="item in items" :key="item.label"
+            :to="item.to" :type="item.to ? undefined : 'button'" @click="item.action?.()"
+            :aria-current="isActive(item) ? 'page' : undefined"
+            :aria-haspopup="item.to ? undefined : 'dialog'"
+            class="nav-item flex min-h-[60px] flex-1 flex-col items-center justify-center gap-1 text-[12px] font-semibold
+                md:flex-none md:rounded-xl xl:min-h-[48px] xl:flex-row xl:justify-start xl:gap-3 xl:px-3 xl:text-[14px]
+                focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-green-400"
+            :class="isActive(item) ? 'text-[#4ade80] md:bg-[#4ade80]/10' : 'text-white/65 hover:text-white'">
+            <component :is="item.icon" class="h-[22px] w-[22px] shrink-0" aria-hidden="true" />
+            <span>{{ item.label }}</span>
+        </component>
     </nav>
 </template>
 
 <script setup>
-import { useRouter } from 'vue-router'
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
 import { useUserStore } from '@/stores/useUserStore'
-import { Home, BarChart, Plus, Bell, User } from 'lucide-vue-next'
+import { Home, Truck, Wallet, Banknote, Menu } from 'lucide-vue-next'
 
-const router = useRouter()
+const route = useRoute()
 const userStore = useUserStore()
 
-function goToHomeDashboard() {
-    const routes = {
-        admin: '/admin',
-        'employee_admin': '/input',
-        executive: '/executive',
-        employee: '/employee',
-        driver: '/driver',
+const HOME_BY_ROLE = {
+    admin: '/admin',
+    employee_admin: '/input',
+    executive: '/executive',
+    employee: '/employee',
+    driver: '/driver'
+}
+
+const items = computed(() => {
+    const role = userStore.role
+    const list = [{ label: 'Home', icon: Home, to: HOME_BY_ROLE[role] || '/login' }]
+
+    if (['admin', 'employee_admin'].includes(role)) {
+        list.push({ label: 'Deliveries', icon: Truck, to: '/deliveries' })
     }
-    router.push(routes[userStore.role] || '/login')
+    if (role === 'admin') {
+        list.push(
+            { label: 'Payroll', icon: Wallet, to: '/payroll' },
+            { label: 'Cash', icon: Banknote, to: '/cashtracker' }
+        )
+    }
+    list.push({ label: 'More', icon: Menu, action: userStore.openAccountModal })
+    return list
+})
+
+// Screens opened from the More menu light up More, so it is clear where you are.
+function isActive(item) {
+    if (item.to) return route.path === item.to || route.path.startsWith(item.to + '/')
+    return !items.value.some(i => i.to && isActive(i))
 }
 </script>

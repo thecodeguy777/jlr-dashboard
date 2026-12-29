@@ -20,6 +20,17 @@ function buildPeriod(start, end, prevCount, count) {
   return { start, end, prevCount, count, days: countDays(start, end) }
 }
 
+// 'Dec 19 – 28', 'Dec 26 – Jan 1' ('Dec 26, 2026 – Jan 1, 2027' when it matters)
+export function periodLabel({ start, end }) {
+  const day = (str, options) =>
+    new Date(str + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...options })
+  if (start.slice(0, 4) !== end.slice(0, 4)) {
+    return `${day(start, { year: 'numeric' })} – ${day(end, { year: 'numeric' })}`
+  }
+  const right = start.slice(0, 7) === end.slice(0, 7) ? String(Number(end.slice(8))) : day(end)
+  return `${day(start)} – ${right}, ${end.slice(0, 4)}`
+}
+
 // First count date matching a filter. Many rows share a date, hence limit(1).
 async function findCount(client, operator, dateStr, ascending) {
   const { data, error } = await client

@@ -6,12 +6,14 @@ import ProductPieChart from '../components/ProductPieChart.vue'
 import DeliveryTallySheet from '../components/DeliveryTallySheet.vue'
 import { useDeliveries } from '../composables/useDeliveries'
 import { supabase } from '../lib/supabase'
-import { localToday, weekRange, addDaysStr } from '@/lib/dateRanges'
+import { localToday, daysBetween } from '@/lib/dateRanges'
+import { periodLabel } from '@/lib/payrollPeriod'
 
 // The shell (Summary.vue) owns the one date control on the page; this tab is
-// entirely scoped to the payroll week it is handed.
+// entirely scoped to the payroll period it is handed.
 const props = defineProps({
-  week: { type: String, default: () => weekRange(localToday()).saturday }
+  // { start, end, prevStart, ... } from resolveReportPeriod
+  period: { type: Object, required: true }
 })
 
 // State
@@ -37,7 +39,7 @@ const { deliveries } = useDeliveries()
 onMounted(() => {
   watch(deliveries, () => { isLoading.value = false }, { immediate: true })
   // Fetch stock data when deliveries or the selected week change
-  watch([deliveries, () => props.week], fetchStockData, { immediate: true })
+  watch([deliveries, () => props.period.start], fetchStockData, { immediate: true })
 })
 
 // Utility
@@ -48,15 +50,15 @@ function formatDate(dateStr, options) {
   return dt.toLocaleDateString(undefined, options || { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
-// Date Computations — one payroll week, [Saturday .. Friday]
-const payWeek = computed(() => weekRange(props.week))
+// Date Computations — one payroll period, from a stock count to the day before the next
+const payWeek = computed(() => props.period)
 
 // Stock fetching function
 async function fetchStockData() {
   if (!deliveries.value?.length) return
 
   try {
-    // bodega_stock.week_start is the payroll week's own Saturday (weekRange().start).
+    // bodega_stock.week_start is a count date, and a period starts on one.
     const startDate = payWeek.value.start
     const prevWeekStr = payWeek.value.prevStart
 
@@ -135,7 +137,7 @@ async function fetchDayList() {
 }
 
 onMounted(fetchDayList)
-watch(() => props.week, () => {
+watch(() => `${props.period.start}|${props.period.end}`, () => {
   extraDays.value = []
   addDayValue.value = ''
   fetchDayList()
@@ -152,10 +154,8 @@ const stackDays = computed(() => {
 })
 
 const missedDayOptions = computed(() => {
-  const { start } = payWeek.value
-  const days = []
-  for (let i = 0; i < 7; i++) days.push(addDaysStr(start, i))
-  return days.filter(d => !stackDays.value.includes(d))
+  const { start, end } = payWeek.value
+  return daysBetween(start, end).filter(d => !stackDays.value.includes(d))
 })
 
 function onAddDay(event) {
@@ -371,10 +371,7 @@ const payrollAnalysis = computed(() => {
 })
 
 // Labels
-const weekRangeLabel = computed(() => {
-  const opts = { day: 'numeric', month: 'short' }
-  return `${formatDate(payWeek.value.start, opts)} – ${formatDate(payWeek.value.end, opts)}`
-})
+const weekRangeLabel = computed(() => periodLabel(payWeek.value))
 
 // Metrics
 const singleWalledTotal = computed(() =>
@@ -506,11 +503,11 @@ function hasActiveFilters() {
     </div>
 
     <div v-else class="space-y-8 xl:space-y-12">
-      <!-- Header (the week itself is chosen once, in the page header) -->
+      <!-- Header (the period itself is chosen once, in the page header) -->
       <div class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div class="min-w-0">
           <h2 class="text-xl font-black text-white tracking-[-.01em]">In-house deliveries</h2>
-          <p class="text-xs text-white/40">Week {{ weekRangeLabel }} · one editable table per day</p>
+          <p class="text-xs text-white/40">{{ weekRangeLabel }} · one editable table per day</p>
         </div>
       </div>
 
@@ -529,7 +526,7 @@ function hasActiveFilters() {
             :disabled="!missedDayOptions.length" @change="onAddDay"
             class="bg-white/[.04] border border-white/[.14] text-white/80 text-[13px] font-bold rounded-[11px] px-3.5 min-h-[44px] outline-none disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-blue-400" />
           <span v-if="!missedDayOptions.length" class="text-[13px] italic text-white/30">
-            Every day of this week already has a table.
+            Every day of this period already has a table.
           </span>
         </div>
       </div>

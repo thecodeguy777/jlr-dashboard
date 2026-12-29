@@ -155,7 +155,7 @@
                             <div class="flex items-center gap-2">
                                 <span class="text-white/60 text-xs hidden sm:inline">{{ formatDate(loan.start_date) }}</span>
                                 <button @click.stop="openEditLoanModal(loan, employee)"
-                                    class="p-1.5 rounded-lg bg-white/10 hover:bg-blue-500/30 text-white/60 hover:text-blue-300 transition-all opacity-0 group-hover/loan:opacity-100"
+                                    class="p-1.5 rounded-lg bg-white/10 hover:bg-blue-500/30 text-white/60 hover:text-blue-300 transition-all opacity-0 group-hover/loan:opacity-100 [@media(hover:none)]:opacity-100"
                                     title="Edit loan">
                                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path>
@@ -259,7 +259,7 @@
                             <div class="flex items-center gap-2">
                                 <span class="text-white/60 text-xs hidden sm:inline">₱{{ (loan.weekly_deduction || 0).toLocaleString() }}/wk</span>
                                 <button @click.stop="openEditLoanModal(loan, employee)"
-                                    class="p-1.5 rounded-lg bg-white/10 hover:bg-purple-500/30 text-white/60 hover:text-purple-300 transition-all opacity-0 group-hover/loan:opacity-100"
+                                    class="p-1.5 rounded-lg bg-white/10 hover:bg-purple-500/30 text-white/60 hover:text-purple-300 transition-all opacity-0 group-hover/loan:opacity-100 [@media(hover:none)]:opacity-100"
                                     title="Edit loan">
                                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path>

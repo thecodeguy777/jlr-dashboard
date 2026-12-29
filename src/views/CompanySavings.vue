@@ -8,7 +8,7 @@
                     💰 Company Savings</h1>
                 <p class="text-white/60 mt-2">Manage employee savings and refund processing</p>
             </div>
-            <div class="flex gap-4 items-center">
+            <div class="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-center">
                 <div :class="[
                     'rounded-lg px-4 py-2 border',
                     totalSavings < 0 ? 'bg-red-600/20 border-red-500/30' : 'bg-green-600/20 border-green-500/30'

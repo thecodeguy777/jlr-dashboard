@@ -1,5 +1,5 @@
 <template>
-  <div class="admin-dash min-h-screen text-white pb-8">
+  <div class="admin-dash touch-targets min-h-screen text-white pb-8">
     <!-- ───────────────────────── Sticky header ───────────────────────── -->
     <header class="dash-header sticky top-0 z-30">
       <div class="flex flex-wrap items-center gap-3 px-4 pt-3.5 pb-3">
@@ -41,11 +41,6 @@
 
         <button type="button" class="cta-green" @click="router.push('/payroll')">Review payout</button>
       </div>
-
-      <!-- Nav pills -->
-      <nav class="nb flex gap-2 px-4 pb-3 overflow-x-auto" aria-label="Dashboard sections">
-        <router-link v-for="link in navLinks" :key="link.to" :to="link.to" class="pill">{{ link.label }}</router-link>
-      </nav>
     </header>
 
     <div class="flex flex-col gap-3.5 p-4">
@@ -433,7 +428,7 @@
             <div class="mono text-[20px] font-bold text-white">{{ peso(computedTotalPayroll, true) }}</div>
           </div>
           <button type="button" class="ghost-btn" @click="exportPayoutSheet">Export sheet</button>
-          <button type="button" class="cta-green" @click="router.push('/payroll')">Mark as paid</button>
+          <button type="button" class="cta-green" @click="router.push('/payroll')">Open payroll</button>
         </div>
       </section>
     </div>
@@ -882,14 +877,6 @@ function stepPeriod(dir) {
   }
   expandedCategories.value = new Set()
 }
-
-const navLinks = [
-  { to: '/summary', label: 'View Summary' },
-  { to: '/deliveries', label: 'Manage Deliveries' },
-  { to: '/driver-tracking', label: 'Driver Tracking' },
-  { to: '/task-management', label: 'Task Management' },
-  { to: '/clients', label: 'Client Locations' }
-]
 
 // --- Hero figures ------------------------------------------------------------
 // Exactly the formula the previous template displayed:
@@ -1812,26 +1799,6 @@ onMounted(fetchKPIs)
 
 .ghost-btn:hover {
   background: rgba(255, 255, 255, .13);
-}
-
-.pill {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid rgba(255, 255, 255, .1);
-  background: rgba(255, 255, 255, .03);
-  color: rgba(255, 255, 255, .7);
-  font-size: 12.5px;
-  font-weight: 600;
-  border-radius: 999px;
-  padding: 8px 13px;
-  min-height: 44px;
-  white-space: nowrap;
-}
-
-.pill:hover {
-  background: rgba(255, 255, 255, .08);
-  color: #fff;
 }
 
 /* Operational expenses ------------------------------------------------------ */

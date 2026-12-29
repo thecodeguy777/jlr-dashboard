@@ -37,6 +37,13 @@ export function addDaysStr(dateStr, n) {
   return toStr(dt)
 }
 
+// Every 'yyyy-MM-dd' from start to end, both included.
+export function daysBetween(start, end) {
+  const days = []
+  for (let day = start; day <= end; day = addDaysStr(day, 1)) days.push(day)
+  return days
+}
+
 // Payroll/data week for a given date.
 //
 // Convention (must match existing DB data): find the calendar week's Saturday S

@@ -1,12 +1,12 @@
 {
-  "name": "RenewCo Driver Tracking",
-  "short_name": "RenewCo Drivers",
-  "description": "Driver tracking and delivery management system with persistent GPS tracking",
+  "name": "JLR Dashboard",
+  "short_name": "JLR",
+  "description": "Payroll, deliveries, stock and cash for JLR",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#1a1a1a",
-  "theme_color": "#ea580c",
-  "orientation": "portrait-primary",
+  "background_color": "#0d1214",
+  "theme_color": "#0d1214",
+  "orientation": "any",
   "scope": "/",
   "prefer_related_applications": false,
   "launch_handler": {
@@ -23,43 +23,55 @@
   "gcm_sender_id": "103953800507",
   "icons": [
     {
-      "src": "/assets/renew-logo.png",
+      "src": "/assets/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
-      "src": "/assets/renew-logo.png",
+      "src": "/assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/assets/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ],
-  "categories": ["business", "productivity", "navigation"],
+  "categories": [
+    "business",
+    "productivity",
+    "navigation"
+  ],
   "lang": "en",
   "dir": "ltr",
   "shortcuts": [
     {
-      "name": "Driver Dashboard",
-      "short_name": "Driver",
-      "description": "Access driver tracking interface",
-      "url": "/driver",
+      "name": "Payroll",
+      "url": "/payroll",
       "icons": [
         {
-          "src": "/assets/renew-logo.png",
-          "sizes": "96x96"
+          "src": "/assets/icon-192.png",
+          "sizes": "192x192"
         }
       ]
     },
     {
-      "name": "Admin Tracking",
-      "short_name": "Admin",
-      "description": "Monitor all driver activities",
-      "url": "/driver-tracking",
+      "name": "Deliveries",
+      "url": "/deliveries",
       "icons": [
         {
-          "src": "/assets/renew-logo.png",
-          "sizes": "96x96"
+          "src": "/assets/icon-192.png",
+          "sizes": "192x192"
         }
       ]
     }
@@ -73,14 +85,5 @@
   "edge_side_panel": {
     "preferred_width": 400
   },
-  "related_applications": [],
-  "screenshots": [
-    {
-      "src": "/assets/renew-logo.png",
-      "sizes": "1280x720",
-      "type": "image/png",
-      "platform": "wide",
-      "label": "Driver tracking dashboard"
-    }
-  ]
-} 
+  "related_applications": []
+}

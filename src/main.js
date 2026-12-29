@@ -13,6 +13,16 @@ app.use(router)
 
 import { useUserStore } from '@/stores/useUserStore'
 
+// Screens load on demand. A tab left open across a deploy can ask for a file that
+// no longer exists: reload once to pick up the new version, never in a loop.
+window.addEventListener('vite:preloadError', (event) => {
+    const last = Number(sessionStorage.getItem('jlr_chunk_reload')) || 0
+    if (Date.now() - last < 60000) return
+    sessionStorage.setItem('jlr_chunk_reload', String(Date.now()))
+    event.preventDefault()
+    window.location.reload()
+})
+
 console.log('[Main] Getting Supabase session...')
 
 // Wait until pinia is applied, then use store

@@ -1,40 +1,28 @@
 <template>
     <Dialog :open="userStore.isAccountModalOpen" @close="userStore.closeAccountModal" as="div"
-        class="fixed inset-0 z-50 flex items-center justify-center">
-        <DialogOverlay class="fixed inset-0 bg-black/70 transition-opacity" />
-        <div class="relative w-full max-w-md mx-auto p-6 rounded-2xl shadow-lg bg-gray-900 text-white">
-            <div class="flex items-center justify-between mb-6">
-                <h1 class="text-xl font-bold tracking-tight">👤 Account Actions</h1>
-                <div class="flex items-center gap-2">
-                    <button @click="userStore.closeAccountModal"
-                        class="ml-2 text-white/60 hover:text-white text-2xl leading-none">&times;</button>
-                </div>
+        class="fixed inset-0 z-[80] flex items-end justify-center md:items-center">
+        <DialogOverlay class="fixed inset-0 bg-black/70" />
+        <div class="touch-targets relative max-h-[85dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-t-3xl border border-white/10 bg-[#0d1214] p-5
+            pb-[calc(1.25rem+env(safe-area-inset-bottom))] text-white shadow-2xl md:rounded-3xl md:pb-5">
+            <div class="mb-3 flex items-center justify-between">
+                <DialogTitle class="text-[18px] font-bold">More</DialogTitle>
+                <button type="button" @click="userStore.closeAccountModal" aria-label="Close"
+                    class="flex h-11 w-11 items-center justify-center rounded-full text-white/60 hover:bg-white/10 hover:text-white">
+                    <X class="h-5 w-5" />
+                </button>
             </div>
-            <div class="flex flex-col gap-4">
-                <!-- Admin only options -->
-                <template v-if="userStore.role === 'admin'">
-                    <button @click="goTo('loan')"
-                        class="w-full text-left px-5 py-4 rounded-xl bg-white/10 hover:bg-white/20 dark:bg-white/10 dark:hover:bg-white/20 shadow-lg transition flex items-center gap-3 border border-white/10 backdrop-blur-md">
-                        <span class="text-2xl">➕</span>
-                        <span class="font-semibold">Add New Loan</span>
-                    </button>
-                    <button @click="goTo('refund')"
-                        class="w-full text-left px-5 py-4 rounded-xl bg-white/10 hover:bg-white/20 dark:bg-white/10 dark:hover:bg-white/20 shadow-lg transition flex items-center gap-3 border border-white/10 backdrop-blur-md">
-                        <span class="text-2xl">💸</span>
-                        <span class="font-semibold">Refund Savings</span>
-                    </button>
-                    <button @click="goTo('payroll')"
-                        class="w-full text-left px-5 py-4 rounded-xl bg-white/10 hover:bg-white/20 dark:bg-white/10 dark:hover:bg-white/20 shadow-lg transition flex items-center gap-3 border border-white/10 backdrop-blur-md">
-                        <span class="text-2xl">📝</span>
-                        <span class="font-semibold">Generate Payroll</span>
-                    </button>
-                </template>
-
-                <!-- Logout button for all roles -->
-                <button @click="logout"
-                    class="w-full text-left px-5 py-4 rounded-xl bg-red-700/80 hover:bg-red-800/90 dark:bg-red-800/80 dark:hover:bg-red-900/90 shadow-lg transition flex items-center gap-3 mt-2 border border-red-400/20 backdrop-blur-md">
-                    <span class="text-2xl">🚪</span>
-                    <span class="font-semibold">Logout</span>
+            <div class="flex flex-col gap-1">
+                <button v-for="link in links" :key="link.to" type="button" @click="goTo(link.to)"
+                    class="flex min-h-[52px] w-full items-center gap-3 rounded-xl px-3 text-left text-[15px] font-semibold hover:bg-white/[.07] active:bg-white/10"
+                    :class="route.path === link.to ? 'text-[#4ade80]' : 'text-white/90'">
+                    <component :is="link.icon" class="h-5 w-5 shrink-0 opacity-70" aria-hidden="true" />
+                    {{ link.label }}
+                </button>
+                <button type="button" @click="logout"
+                    class="flex min-h-[52px] w-full items-center gap-3 rounded-xl px-3 text-left text-[15px] font-semibold text-red-300 hover:bg-red-500/10 active:bg-red-500/20"
+                    :class="links.length ? 'mt-2 border-t border-white/10' : ''">
+                    <LogOut class="h-5 w-5 shrink-0 opacity-80" aria-hidden="true" />
+                    Log out
                 </button>
             </div>
         </div>
@@ -42,20 +30,31 @@
 </template>
 
 <script setup>
-import { Dialog, DialogOverlay } from '@headlessui/vue'
-import { useRouter } from 'vue-router'
+import { computed } from 'vue'
+import { Dialog, DialogOverlay, DialogTitle } from '@headlessui/vue'
+import { useRoute, useRouter } from 'vue-router'
+import { BarChart3, FileText, HandCoins, PiggyBank, PackagePlus, MapPin, Settings, LogOut, X } from 'lucide-vue-next'
 import { useUserStore } from '@/stores/useUserStore'
 import { supabase } from '@/lib/supabase'
-import { ref } from 'vue'
 
 const userStore = useUserStore()
-const darkMode = ref(true)
+const route = useRoute()
 const router = useRouter()
 
-function goTo(action) {
-    if (action === 'loan') router.push('/loan')
-    if (action === 'refund') router.push('/company-savings')
-    if (action === 'payroll') router.push('/payroll')
+// Driver tracking and tasks are not in use, so they are left out on purpose.
+const ADMIN_LINKS = [
+    { label: 'Summary', to: '/summary', icon: BarChart3 },
+    { label: 'Executive report', to: '/executive', icon: FileText },
+    { label: 'Loans', to: '/loan', icon: HandCoins },
+    { label: 'Savings', to: '/company-savings', icon: PiggyBank },
+    { label: 'Quick pickup', to: '/quick-pickup', icon: PackagePlus },
+    { label: 'Client locations', to: '/clients', icon: MapPin },
+    { label: 'Settings', to: '/settings', icon: Settings }
+]
+const links = computed(() => (userStore.role === 'admin' ? ADMIN_LINKS : []))
+
+function goTo(path) {
+    router.push(path)
     userStore.closeAccountModal()
 }
 

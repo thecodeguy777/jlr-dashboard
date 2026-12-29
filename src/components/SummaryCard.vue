@@ -1,12 +1,12 @@
 <!-- SummaryCard.vue -->
 <template>
-    <div class="bg-white/10 p-4 rounded-2xl shadow" :class="colorClasses">
-        <h3 class="text-base font-semibold text-white/80 mb-2 flex items-center gap-2">
+    <div class="bg-white/10 p-3 sm:p-4 rounded-2xl shadow" :class="colorClasses">
+        <h3 class="text-[13px] sm:text-base font-semibold text-white/80 mb-1 sm:mb-2 flex items-center gap-2">
             <span v-if="icon">{{ icon }}</span> {{ title }}
         </h3>
-        <div class="text-2xl font-bold text-white tabular-nums">
+        <div class="text-xl sm:text-2xl font-bold text-white tabular-nums">
             {{ formattedValue }}
-            <span class="text-sm font-normal text-white/70 ml-1">pcs</span>
+            <span class="text-sm font-normal text-white/70 sm:ml-1">pcs</span>
         </div>
         <slot />
     </div>
