@@ -63,7 +63,7 @@
     <!-- Main Content -->
     <div v-else class="space-y-8">
       <!-- Enhanced Hero Summary Card -->
-      <div
+      <div data-copy-image
         class="relative overflow-hidden bg-gradient-to-br from-purple-600 via-purple-700 to-indigo-800 rounded-2xl md:rounded-3xl shadow-2xl">
         <!-- Background Pattern -->
         <div class="absolute inset-0 opacity-10">
@@ -79,7 +79,7 @@
             <div class="space-y-2">
               <div class="flex items-center gap-2 md:gap-3">
                 <div
-                  class="w-12 h-12 md:w-16 md:h-16 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center border border-white/30">
+                  class="w-12 h-12 md:w-16 md:h-16 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center border border-white/30 flex-shrink-0">
                   <svg class="w-6 h-6 md:w-8 md:h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                       d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1">
@@ -87,9 +87,12 @@
                   </svg>
                 </div>
                 <div>
-                  <h2 class="text-lg md:text-2xl font-bold text-white leading-tight">{{ reportTitle }}</h2>
+                  <h2 class="text-lg md:text-2xl font-bold text-white leading-tight">{{ reportTitle }}
+                    <span v-if="daysNote" class="text-sm font-medium text-purple-200">{{ daysNote }}</span>
+                  </h2>
                   <p class="text-purple-100 font-medium text-sm md:text-base"> RenewCo Weekly Performance Report</p>
                 </div>
+                <CopyImageButton class="ml-auto self-start" :filename="imageName('summary')" />
               </div>
             </div>
 
@@ -172,10 +175,10 @@
       </div>
 
       <!-- Delivery Summary -->
-      <div
+      <div data-copy-image
         class="bg-gradient-to-br from-blue-900/20 to-indigo-900/20 backdrop-blur-sm rounded-2xl p-6 border border-blue-500/30">
         <div class="flex items-center gap-3 mb-6">
-          <div class="w-12 h-12 rounded-full bg-blue-500/20 flex items-center justify-center">
+          <div class="w-12 h-12 rounded-full bg-blue-500/20 flex items-center justify-center flex-shrink-0">
             <svg class="w-6 h-6 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                 d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"></path>
@@ -185,6 +188,7 @@
             <h3 class="text-xl font-bold text-white">Delivery Summary</h3>
             <p class="text-blue-300 text-sm">Single & Double Walled only (excludes miscellaneous)</p>
           </div>
+          <CopyImageButton class="ml-auto self-start" :caption="imageCaption" :filename="imageName('delivery-summary')" />
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
@@ -202,12 +206,9 @@
               'text-sm',
               weeklyChange > 0 ? 'text-green-400' : weeklyChange < 0 ? 'text-red-400' : 'text-white/40'
             ]">
-              <span v-if="weeklyChange > 0">↑ +{{ weeklyChange }}% from last {{ level === 'weekly' ? 'week' : level ===
-                'monthly' ? 'month' : 'day' }}</span>
-              <span v-else-if="weeklyChange < 0">↓ {{ weeklyChange }}% from last {{ level === 'weekly' ?
-                'week' : level === 'monthly' ? 'month' : 'day' }}</span>
-              <span v-else>— No change from last {{ level === 'weekly' ? 'week' : level === 'monthly' ? 'month' : 'day'
-              }}</span>
+              <span v-if="weeklyChange > 0">↑ +{{ weeklyChange }}% from last {{ periodName }}</span>
+              <span v-else-if="weeklyChange < 0">↓ {{ weeklyChange }}% from last {{ periodName }}</span>
+              <span v-else>— No change from last {{ periodName }}</span>
             </p>
           </div>
 
@@ -296,10 +297,10 @@
       </div>
 
       <!-- Payroll Summary -->
-      <div
+      <div data-copy-image
         class="bg-gradient-to-br from-indigo-900/20 to-blue-900/20 backdrop-blur-sm rounded-2xl p-6 border border-indigo-500/30">
         <div class="flex items-center gap-3 mb-4">
-          <div class="w-10 h-10 rounded-full bg-indigo-500/20 flex items-center justify-center">
+          <div class="w-10 h-10 rounded-full bg-indigo-500/20 flex items-center justify-center flex-shrink-0">
             <svg class="w-5 h-5 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                 d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1">
@@ -311,6 +312,7 @@
             <p class="text-indigo-300 text-sm">Payroll to be paid this {{ level === 'weekly' ? 'week' : level ===
               'monthly' ? 'month' : 'day' }}</p>
           </div>
+          <CopyImageButton class="ml-auto self-start" :caption="imageCaption" :filename="imageName('payroll-summary')" />
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -362,8 +364,9 @@
         </div>
 
         <!-- Collapsible Payroll Breakdown Table -->
-        <details class="bg-white/5 rounded-lg border border-white/10 mt-6">
+        <details data-copy-image class="bg-white/5 rounded-lg border border-white/10 mt-6">
           <summary class="cursor-pointer p-4 hover:bg-white/5 transition-colors">
+            <CopyImageButton class="float-right -my-2 ml-2" :caption="imageCaption" :filename="imageName('payroll-breakdown')" />
             <span class="text-white font-medium">📋 Detailed Payroll Breakdown ({{ payoutBreakdown.length }} employees)</span>
           </summary>
 
@@ -438,10 +441,10 @@
         </details>
       </div>
       <!-- Operational Expense Breakdown -->
-      <div v-if="Object.keys(operationalByCategory).length > 0"
+      <div v-if="Object.keys(operationalByCategory).length > 0" data-copy-image
         class="bg-gradient-to-br from-orange-900/20 to-red-900/20 backdrop-blur-sm rounded-2xl p-6 mb-8 border border-orange-500/30">
         <div class="flex items-center gap-3 mb-6">
-          <div class="w-12 h-12 rounded-full bg-orange-500/20 flex items-center justify-center">
+          <div class="w-12 h-12 rounded-full bg-orange-500/20 flex items-center justify-center flex-shrink-0">
             <svg class="w-6 h-6 text-orange-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                 d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1">
@@ -452,6 +455,7 @@
             <h3 class="text-xl font-bold text-white">💸 Operational Expense Breakdown</h3>
             <p class="text-orange-300 text-sm">Operational expenses by category</p>
           </div>
+          <CopyImageButton class="ml-auto self-start" :caption="imageCaption" :filename="imageName('operational-expenses')" />
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -509,12 +513,9 @@
                 'text-orange-400': expensesPercentChange > 0,
                 'text-white/40': expensesPercentChange === 0
               }">
-                <span v-if="expensesPercentChange > 0">↑ +{{ expensesPercentChange }}% from last {{ level === 'weekly' ?
-                  'week' : level === 'monthly' ? 'month' : 'day' }}</span>
-                <span v-else-if="expensesPercentChange < 0">↓ {{ expensesPercentChange }}% from last {{ level === 'weekly'
-                  ? 'week' : level === 'monthly' ? 'month' : 'day' }}</span>
-                <span v-else>— No change from last {{ level === 'weekly' ? 'week' : level === 'monthly' ? 'month' : 'day'
-                }}</span>
+                <span v-if="expensesPercentChange > 0">↑ +{{ expensesPercentChange }}% from last {{ periodName }}</span>
+                <span v-else-if="expensesPercentChange < 0">↓ {{ expensesPercentChange }}% from last {{ periodName }}</span>
+                <span v-else>— No change from last {{ periodName }}</span>
               </p>
             </div>
             <span class="text-2xl font-bold text-orange-400">₱{{ operationalExpenses.toLocaleString() }}</span>
@@ -532,10 +533,10 @@
       </div>
 
       <!-- Raw Materials Breakdown -->
-      <div v-if="Object.keys(rawMaterialsByCategory).length > 0"
+      <div v-if="Object.keys(rawMaterialsByCategory).length > 0" data-copy-image
         class="bg-gradient-to-br from-blue-900/20 to-cyan-900/20 backdrop-blur-sm rounded-2xl p-6 mb-8 border border-blue-500/30">
         <div class="flex items-center gap-3 mb-6">
-          <div class="w-12 h-12 rounded-full bg-blue-500/20 flex items-center justify-center">
+          <div class="w-12 h-12 rounded-full bg-blue-500/20 flex items-center justify-center flex-shrink-0">
             <svg class="w-6 h-6 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                 d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"></path>
@@ -545,6 +546,7 @@
             <h3 class="text-xl font-bold text-white">🏗️ Raw Materials Breakdown</h3>
             <p class="text-blue-300 text-sm">Grouped by supplier/material description</p>
           </div>
+          <CopyImageButton class="ml-auto self-start" :caption="imageCaption" :filename="imageName('raw-materials')" />
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -600,11 +602,11 @@
       <div class="grid gap-6 md:grid-cols-2">
 
         <!-- PANDI Delivery Dates -->
-        <div
+        <div data-copy-image
           class="bg-gradient-to-br from-green-900/20 to-emerald-900/20 backdrop-blur-sm rounded-2xl p-6 border border-green-500/30">
           <div class="flex items-center justify-between mb-4">
             <div class="flex items-center gap-3">
-              <div class="w-10 h-10 rounded-full bg-green-500/20 flex items-center justify-center">
+              <div class="w-10 h-10 rounded-full bg-green-500/20 flex items-center justify-center flex-shrink-0">
                 <svg class="w-5 h-5 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                     d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4">
@@ -616,9 +618,12 @@
                 <p class="text-green-300 text-sm">In-house production records</p>
               </div>
             </div>
-            <div class="text-right">
-              <p class="text-white font-bold">₱{{ Math.round(pandiTotalRevenue).toLocaleString() }}</p>
-              <p class="text-green-400/70 text-xs">total revenue</p>
+            <div class="flex flex-col items-end ml-3 flex-shrink-0 md:flex-row-reverse md:items-start md:gap-3">
+              <CopyImageButton class="-mt-4 -mr-4 md:m-0" :caption="imageCaption" :filename="imageName('pandi-deliveries')" />
+              <div class="text-right">
+                <p class="text-white font-bold">₱{{ Math.round(pandiTotalRevenue).toLocaleString() }}</p>
+                <p class="text-green-400/70 text-xs">total revenue</p>
+              </div>
             </div>
           </div>
 
@@ -649,11 +654,11 @@
         </div>
 
         <!-- SUBCON Delivery Dates -->
-        <div
+        <div data-copy-image
           class="bg-gradient-to-br from-purple-900/20 to-indigo-900/20 backdrop-blur-sm rounded-2xl p-6 border border-purple-500/30">
           <div class="flex items-center justify-between mb-4">
             <div class="flex items-center gap-3">
-              <div class="w-10 h-10 rounded-full bg-purple-500/20 flex items-center justify-center">
+              <div class="w-10 h-10 rounded-full bg-purple-500/20 flex items-center justify-center flex-shrink-0">
                 <svg class="w-5 h-5 text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                     d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z">
@@ -665,9 +670,12 @@
                 <p class="text-purple-300 text-sm">Subcontractor production records</p>
               </div>
             </div>
-            <div class="text-right">
-              <p class="text-white font-bold">₱{{ Math.round(subconTotalRevenue).toLocaleString() }}</p>
-              <p class="text-purple-400/70 text-xs">total revenue</p>
+            <div class="flex flex-col items-end ml-3 flex-shrink-0 md:flex-row-reverse md:items-start md:gap-3">
+              <CopyImageButton class="-mt-4 -mr-4 md:m-0" :caption="imageCaption" :filename="imageName('subcon-deliveries')" />
+              <div class="text-right">
+                <p class="text-white font-bold">₱{{ Math.round(subconTotalRevenue).toLocaleString() }}</p>
+                <p class="text-purple-400/70 text-xs">total revenue</p>
+              </div>
             </div>
           </div>
 
@@ -700,7 +708,7 @@
       </div>
 
       <!-- Subcon Breakdown -->
-      <div
+      <div data-copy-image
         class="bg-gradient-to-br from-orange-900/20 to-red-900/20 backdrop-blur-sm rounded-2xl p-6 border border-orange-500/30">
         <div class="flex items-center justify-between gap-3 mb-4">
           <div class="flex items-center gap-3">
@@ -716,9 +724,12 @@
               <p class="text-orange-300 text-sm">Individual subcontractor performance</p>
             </div>
           </div>
-          <div class="text-right flex-shrink-0">
-            <p class="text-xs text-white/60">Total</p>
-            <p class="text-2xl font-bold text-orange-400">₱{{ Math.round(subcontractorBreakdown.reduce((sum, s) => sum + s.totalValue, 0)).toLocaleString() }}</p>
+          <div class="flex flex-col items-end flex-shrink-0 md:flex-row-reverse md:items-start md:gap-3">
+            <CopyImageButton class="-mt-4 -mr-4 md:m-0" :caption="imageCaption" :filename="imageName('subcontractor-breakdown')" />
+            <div class="text-right">
+              <p class="text-xs text-white/60">Total</p>
+              <p class="text-2xl font-bold text-orange-400">₱{{ Math.round(subcontractorBreakdown.reduce((sum, s) => sum + s.totalValue, 0)).toLocaleString() }}</p>
+            </div>
           </div>
         </div>
 
@@ -767,7 +778,7 @@
       <!-- Bodega Stock Grid (Previous & Current Side by Side) -->
       <div class="grid gap-6 md:grid-cols-2">
         <!-- Previous Bodega Stock Summary -->
-        <div
+        <div data-copy-image
           class="bg-gradient-to-br from-teal-900/20 to-cyan-900/20 backdrop-blur-sm rounded-2xl p-4 md:p-6 border border-teal-500/30">
         <div class="flex items-start gap-2 sm:gap-3 mb-4">
           <div class="w-8 h-8 sm:w-10 sm:h-10 flex-shrink-0 rounded-full bg-teal-500/20 flex items-center justify-center">
@@ -778,8 +789,9 @@
           </div>
           <div class="min-w-0 flex-1">
             <h3 class="text-sm sm:text-base md:text-lg font-bold text-white leading-tight">Previous Week Stock</h3>
-            <p class="text-teal-300 text-xs leading-tight mt-0.5">Inventory levels</p>
+            <p class="text-teal-300 text-xs leading-tight mt-0.5">{{ stockDateLabel(dateRange.prevCount) }}</p>
           </div>
+          <CopyImageButton :caption="imageCaption" :filename="imageName('previous-stock')" />
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
@@ -822,8 +834,9 @@
         </div>
 
         <!-- Grouped by Product -->
-        <details class="bg-white/5 rounded-lg border border-white/10">
+        <details data-copy-image class="bg-white/5 rounded-lg border border-white/10">
           <summary class="cursor-pointer p-4 hover:bg-white/5 transition-colors">
+            <CopyImageButton class="float-right -my-2 ml-2" :caption="stockCaption('Previous stock', dateRange.prevCount)" :filename="imageName('previous-stock-by-product')" />
             <span class="text-white font-medium">📦 Grouped by Product ({{ previousBodegaByProduct.length }} products)</span>
           </summary>
 
@@ -850,7 +863,7 @@
         </div>
 
         <!-- Current Bodega Stock Summary -->
-        <div
+        <div data-copy-image
           class="bg-gradient-to-br from-emerald-900/20 to-green-900/20 backdrop-blur-sm rounded-2xl p-4 md:p-6 border border-emerald-500/30">
         <div class="flex items-start gap-2 sm:gap-3 mb-4">
           <div class="w-8 h-8 sm:w-10 sm:h-10 flex-shrink-0 rounded-full bg-emerald-500/20 flex items-center justify-center">
@@ -861,8 +874,9 @@
           </div>
           <div class="min-w-0 flex-1">
             <h3 class="text-sm sm:text-base md:text-lg font-bold text-white leading-tight">Current Stock</h3>
-            <p class="text-emerald-300 text-xs leading-tight mt-0.5">{{ new Date(currentBodegaStockDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) }}</p>
+            <p class="text-emerald-300 text-xs leading-tight mt-0.5">{{ stockDateLabel(dateRange.count) }}</p>
           </div>
+          <CopyImageButton :caption="imageCaption" :filename="imageName('current-stock')" />
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
@@ -903,8 +917,9 @@
         </div>
 
         <!-- Grouped by Product -->
-        <details class="bg-white/5 rounded-lg border border-white/10">
+        <details data-copy-image class="bg-white/5 rounded-lg border border-white/10">
           <summary class="cursor-pointer p-4 hover:bg-white/5 transition-colors">
+            <CopyImageButton class="float-right -my-2 ml-2" :caption="stockCaption('Current stock', dateRange.count)" :filename="imageName('current-stock-by-product')" />
             <span class="text-white font-medium">📦 Grouped by Product ({{ bodegaByProduct.length }} products)</span>
           </summary>
 
@@ -935,10 +950,10 @@
       <div class="grid gap-6 md:grid-cols-2">
 
         <!-- Scrap Revenue -->
-        <div
+        <div data-copy-image
           class="bg-gradient-to-br from-yellow-900/20 to-orange-900/20 backdrop-blur-sm rounded-2xl p-6 border border-yellow-500/30">
           <div class="flex items-center gap-3 mb-4">
-            <div class="w-10 h-10 rounded-full bg-yellow-500/20 flex items-center justify-center">
+            <div class="w-10 h-10 rounded-full bg-yellow-500/20 flex items-center justify-center flex-shrink-0">
               <svg class="w-5 h-5 text-yellow-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                   d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15">
@@ -949,6 +964,7 @@
               <h3 class="text-lg font-bold text-white">Scrap Revenue</h3>
               <p class="text-yellow-300 text-sm">Material recovery income</p>
             </div>
+            <CopyImageButton class="ml-auto self-start" :caption="imageCaption" :filename="imageName('scrap-revenue')" />
           </div>
 
           <div class="space-y-4">
@@ -958,8 +974,7 @@
                 <span class="text-yellow-400 font-bold text-xl">₱{{ Math.round(scrapRevenue).toLocaleString() }}</span>
               </div>
               <div class="flex items-center gap-2">
-                <span class="text-white/60 text-xs">vs last {{ level === 'weekly' ? 'week' : level === 'monthly' ?
-                  'month' : 'day' }}:</span>
+                <span class="text-white/60 text-xs">vs last {{ periodName }}:</span>
                 <span :class="[
                   'text-xs font-medium',
                   scrapPercentChange > 0 ? 'text-green-400' : scrapPercentChange < 0 ? 'text-red-400' : 'text-white/40'
@@ -985,9 +1000,11 @@ import { useRouter } from 'vue-router'
 import { supabase } from '@/lib/supabase'
 import { format, subDays, addDays } from 'date-fns'
 import { localToday, weekRange, monthRange, addDaysStr } from '@/lib/dateRanges'
+import { resolveReportPeriod } from '@/lib/payrollPeriod'
 import { v4 as uuidv4 } from 'uuid'
 import DeliveryBarChart from '../components/BarChart.vue'
 import ProductPieChart from '../components/ProductPieChart.vue'
+import CopyImageButton from '../components/CopyImageButton.vue'
 
 const router = useRouter()
 
@@ -1010,7 +1027,6 @@ const previousPeriodSubconDeliveries = ref([])
 const actualPayrollTotal = ref(0)
 const bodegaStock = ref([]) // Previous week stock
 const currentBodegaStock = ref([]) // Current week stock
-const currentBodegaStockDate = ref('') // Date being fetched for current bodega stock
 const payoutBreakdown = ref([]) // Add payoutBreakdown data
 
 /// Computed: Total payroll from breakdown (matching AdminDashboard)
@@ -1039,34 +1055,70 @@ function formatDate(date) {
 // scrap and bodega all query the same [start .. end] pair (and [prevStart ..
 // prevEnd] for the comparison period). All values are 'yyyy-MM-dd' strings, so
 // the math is timezone-independent.
-const dateRange = computed(() => {
+//
+// Weekly periods run between two stock counts, so they have to be looked up:
+// fetchData() sets this, and the plain Sat-Fri week only stands in until then.
+// count / prevCount are the stock count dates to show (none for monthly).
+const dateRange = ref({ ...weekRange(deliveryDate.value), days: 7, prevDays: 7 })
+
+async function resolveDateRange() {
   if (level.value === 'weekly') {
-    return weekRange(deliveryDate.value)
+    return resolveReportPeriod(supabase, deliveryDate.value || localToday())
   }
 
   if (level.value === 'monthly') {
-    const r = monthRange(deliveryDate.value.slice(0, 7))
-    return { ...r, saturday: null }
+    return monthRange(deliveryDate.value.slice(0, 7))
   }
 
   // daily
   const prev = addDaysStr(deliveryDate.value, -1)
+  const { saturday, start: prevSaturday } = weekRange(deliveryDate.value)
   return {
     start: deliveryDate.value,
     end: deliveryDate.value,
     prevStart: prev,
     prevEnd: prev,
-    saturday: null
+    count: saturday,
+    prevCount: prevSaturday
   }
+}
+
+// Only set when a weekly period is not a regular 7-day week
+const daysNote = computed(() => {
+  const { days } = dateRange.value
+  if (level.value !== 'weekly' || days === 7) return ''
+  return `${days} ${days === 1 ? 'day' : 'days'}`
 })
+
+// For "last week" / "last month" comparisons
+const periodName = computed(() => {
+  if (level.value === 'monthly') return 'month'
+  if (level.value === 'daily') return 'day'
+  const { days, prevDays } = dateRange.value
+  return days === 7 && prevDays === 7 ? 'week' : 'period'
+})
+
+function stockDateLabel(dateStr) {
+  if (!dateStr) return 'Inventory levels'
+  // Local midnight: a bare 'yyyy-MM-dd' parses as UTC and can shift the day
+  return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+}
+
+let latestLoadId = 0
 
 // Create a reusable function to fetch all data
 async function fetchData() {
+  // Loads can overlap (quick date changes): only the newest may touch state.
+  const loadId = ++latestLoadId
+  const isStale = () => loadId !== latestLoadId
   isLoading.value = true
 
   try {
     // Single date window for current and previous periods
-    const { start, end, prevStart: lastStart, prevEnd: lastEnd } = dateRange.value
+    const range = await resolveDateRange()
+    if (isStale()) return
+    dateRange.value = range
+    const { start, end, prevStart: lastStart, prevEnd: lastEnd } = range
 
     // Fetch payout breakdown data (matching AdminDashboard logic)
     const { data: payoutsThisWeek, error: payoutBreakdownError } = await supabase
@@ -1089,6 +1141,7 @@ async function fetchData() {
       .gte('week_start', start)
       .lte('week_start', end)
 
+    if (isStale()) return
     if (payoutBreakdownError) {
       console.error('Error fetching payouts:', payoutBreakdownError)
     } else {
@@ -1148,18 +1201,20 @@ async function fetchData() {
     }
 
     // Fetch all-time balance (cumulative closing balance like CashTracker)
-    await fetchAllTimeBalance()
+    await fetchAllTimeBalance(isStale)
 
     // Fetch cash tracker data (expenses, scrap and comparisons) on the SAME window
     // as everything else. This also sets weeklyScrapRevenue / lastWeekScrapRevenue
     // / scrapPercentChange, so no separate scrap query is needed.
-    await fetchCashTrackerData(start, end, lastStart, lastEnd)
+    await fetchCashTrackerData(start, end, lastStart, lastEnd, isStale)
+    if (isStale()) return
 
     // Fetch client prices first
     const { data: clientPrices, error: priceErr } = await supabase
       .from('client_product_prices')
       .select('product_id, price')
 
+    if (isStale()) return
     if (!priceErr && clientPrices) {
       const priceMap = {}
       for (const entry of clientPrices) {
@@ -1183,6 +1238,7 @@ async function fetchData() {
       .gte('delivery_date', start)
       .lte('delivery_date', end)
 
+    if (isStale()) return
     if (!inHouseError) deliveries.value = inHouseData || []
     if (!subconError) subconDeliveries.value = subconData || []
 
@@ -1199,6 +1255,7 @@ async function fetchData() {
       .gte('delivery_date', lastStart)
       .lte('delivery_date', lastEnd)
 
+    if (isStale()) return
     if (!prevInHouseError) previousPeriodDeliveries.value = prevInHouseData || []
     if (!prevSubconError) previousPeriodSubconDeliveries.value = prevSubconData || []
 
@@ -1247,6 +1304,7 @@ async function fetchData() {
         .gte('week_start', start)
         .lte('week_start', end)
 
+      if (isStale()) return
       if (!currentStockError && currentMonthStockData) {
         currentBodegaStock.value = currentMonthStockData
       }
@@ -1258,21 +1316,20 @@ async function fetchData() {
         .gte('week_start', lastStart)
         .lte('week_start', lastEnd)
 
+      if (isStale()) return
       if (!prevStockError && prevMonthStockData) {
         bodegaStock.value = prevMonthStockData
       }
     } else {
-      // Weekly/daily mode: bodega_stock.week_start stores count-day Saturdays.
-      // Current stock is counted on the selected week's Saturday S; the previous
-      // count is the Saturday before it, which is exactly range.start (S-7).
-      const { saturday: currentWeekStart, start: prevWeekStartStr } = weekRange(deliveryDate.value)
+      // Weekly/daily mode: bodega_stock.week_start stores the count date.
+      const { count: currentWeekStart, prevCount: prevWeekStartStr } = range
 
-      currentBodegaStockDate.value = currentWeekStart // Store the date for display
       const { data: currentStockData, error: currentStockError } = await supabase
         .from('bodega_stock')
         .select('*, products(name, category, price_per_unit), workers(name)')
         .eq('week_start', currentWeekStart)
 
+      if (isStale()) return
       if (!currentStockError && currentStockData) {
         currentBodegaStock.value = currentStockData
       }
@@ -1283,6 +1340,7 @@ async function fetchData() {
         .select('*, products(name, category, price_per_unit), workers(name)')
         .eq('week_start', prevWeekStartStr)
 
+      if (isStale()) return
       if (!prevStockError && prevStockData) {
         bodegaStock.value = prevStockData
       }
@@ -1291,7 +1349,7 @@ async function fetchData() {
   } catch (error) {
     console.error('Error fetching dashboard data:', error)
   } finally {
-    isLoading.value = false
+    if (!isStale()) isLoading.value = false
   }
 }
 
@@ -1553,7 +1611,7 @@ function totalColumn(key) {
 
 // Fetch all-time transactions for cumulative closing balance (like CashTracker)
 // Uses pagination to fetch ALL transactions (Supabase has 1000 row limit per request)
-async function fetchAllTimeBalance() {
+async function fetchAllTimeBalance(isStale) {
   try {
     const PAGE_SIZE = 1000
     let allTransactions = []
@@ -1585,6 +1643,7 @@ async function fetchAllTimeBalance() {
       }
     }
 
+    if (isStale()) return
     const allTopups = allTransactions.filter(t => t.type === 'topup')
     // Only count operational expenses (exclude Raw Materials) to match CashTracker's pettyCashBalance
     const allOperationalExpenses = allTransactions.filter(t => t.type === 'expense' && t.category !== 'Raw Materials')
@@ -1593,13 +1652,14 @@ async function fetchAllTimeBalance() {
     allTimeExpenses.value = allOperationalExpenses.reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0)
   } catch (error) {
     console.error('Error fetching all-time balance:', error)
+    if (isStale()) return
     allTimeTopups.value = 0
     allTimeExpenses.value = 0
   }
 }
 
 // Fetch cash tracker data with comparisons (like AdminDashboard)
-async function fetchCashTrackerData(start, end, lastStart, lastEnd) {
+async function fetchCashTrackerData(start, end, lastStart, lastEnd, isStale) {
   try {
     // Fetch current week transactions
     const { data: transactions, error } = await supabase
@@ -1615,6 +1675,7 @@ async function fetchCashTrackerData(start, end, lastStart, lastEnd) {
       .gte('date', lastStart)
       .lte('date', lastEnd)
 
+    if (isStale()) return
     if (error || lastWeekError) {
       console.error('Cash tracker fetch error:', error || lastWeekError)
       return
@@ -1662,6 +1723,7 @@ async function fetchCashTrackerData(start, end, lastStart, lastEnd) {
 
   } catch (error) {
     console.error('Error fetching cash tracker data:', error)
+    if (isStale()) return
     weeklyExpenses.value = []
     totalWeeklyExpenses.value = 0
     expensesByCategory.value = {}
@@ -1714,6 +1776,21 @@ const reportTitle = computed(() => {
   if (level.value === 'daily') return ` – ${formatDate(deliveryDate.value)}`
   return `${formatDate(start)} to ${formatDate(end)}`
 })
+
+// Dates written into copied images
+const imageCaption = computed(() => {
+  const title = level.value === 'daily' ? formatDate(deliveryDate.value) : reportTitle.value
+  return daysNote.value ? `${title} · ${daysNote.value}` : title
+})
+
+// The product lists don't say which count they show
+function stockCaption(name, count) {
+  return `${name}${count ? ` (${stockDateLabel(count)})` : ''} · ${imageCaption.value}`
+}
+
+function imageName(name) {
+  return `${name}-${dateRange.value.start}-to-${dateRange.value.end}`
+}
 
 // Active workers and subcontractors count
 const activeWorkers = computed(() => {
