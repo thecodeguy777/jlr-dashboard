@@ -347,9 +347,10 @@
 
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
-import { format, parseISO, subDays } from 'date-fns'
+import { format, parseISO } from 'date-fns'
 import { X } from 'lucide-vue-next'
 import { supabase } from '@/lib/supabase'
+import { latestCountBefore } from '@/lib/payrollPeriod'
 
 /* ---------------------------------------------------------------- state */
 const products = ref([])
@@ -872,7 +873,19 @@ async function removeRow(workerId) {
 async function copyLastWeek() {
     errorMsg.value = ''
     notice.value = ''
-    const previous = format(subDays(parseISO(selectedDate.value), 7), 'yyyy-MM-dd')
+
+    let previous
+    try {
+        previous = await latestCountBefore(supabase, selectedDate.value)
+    } catch (err) {
+        console.error('Failed to find the previous count:', err)
+        errorMsg.value = 'Could not load last week.'
+        return
+    }
+    if (!previous) {
+        notice.value = 'Nothing to copy: there is no earlier count.'
+        return
+    }
 
     const { data, error } = await supabase
         .from('bodega_stock')

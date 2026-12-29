@@ -658,6 +658,7 @@ import { ref, onMounted, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useUserStore } from '@/stores/useUserStore'
 import { supabase } from '@/lib/supabase'
+import { periodForPayout } from '@/lib/payrollPeriod'
 import { format } from 'date-fns'
 
 const route = useRoute()
@@ -1015,6 +1016,9 @@ onMounted(async () => {
 
     if (!payoutData?.week_start) return
 
+    // Real period between the two stock counts; null for payouts without counts
+    const period = await periodForPayout(supabase, payoutData.week_start)
+
     // Fetch and summarize deliveries for the specific week
     const deliveryWeekStart = new Date(payoutData.week_start)
     const deliveryWeekEnd = new Date(deliveryWeekStart)
@@ -1026,40 +1030,45 @@ onMounted(async () => {
       .select('product_id, quantity, price_snapshot, products(name, price_per_unit)')
       .eq('worker_id', employeeId)
       .gte('delivery_date', payoutData.week_start)
-      .lte('delivery_date', deliveryWeekEnd.toISOString().split('T')[0]) // Get deliveries for the entire week
+      .lte('delivery_date', period ? period.end : deliveryWeekEnd.toISOString().split('T')[0]) // Get deliveries for the entire week
 
-    // Use confirmed_at timestamp to determine stock periods
     const confirmedAt = payoutData.confirmed_at
-    const confirmedDate = new Date(confirmedAt)
+    let currCountStr = period?.count
+    let prevCountStr = period?.prevCount
 
-    // Get the week_start that corresponds to when this payroll was confirmed
-    const confirmedWeekStart = format(confirmedDate, 'yyyy-MM-dd')
+    if (!period) {
+      // Use confirmed_at timestamp to determine stock periods
+      const confirmedDate = new Date(confirmedAt)
 
-    // Calculate the week before the confirmation (for previous stock)
-    const prevWeekDate = new Date(confirmedDate)
-    prevWeekDate.setDate(prevWeekDate.getDate() - 7)
-    const prevWeekStr = format(prevWeekDate, 'yyyy-MM-dd')
+      // Get the week_start that corresponds to when this payroll was confirmed
+      currCountStr = format(confirmedDate, 'yyyy-MM-dd')
 
-    console.log('📦 Stock Timing Based on Confirmed At:', {
+      // Calculate the week before the confirmation (for previous stock)
+      const prevWeekDate = new Date(confirmedDate)
+      prevWeekDate.setDate(prevWeekDate.getDate() - 7)
+      prevCountStr = format(prevWeekDate, 'yyyy-MM-dd')
+    }
+
+    console.log('📦 Stock Timing:', {
       confirmedAt,
-      confirmedWeekStart,
-      previousWeek: prevWeekStr,
+      currentCount: currCountStr,
+      previousCount: prevCountStr,
       payoutWeekStart: payoutData.week_start
     })
 
-    // Previous Stock: Stock from the week before payroll was confirmed
+    // Previous Stock: Stock count that opened the period
     const { data: prevStock } = await supabase
       .from('bodega_stock')
       .select('quantity, product_id, products(name, category)')
       .eq('worker_id', employeeId)
-      .eq('week_start', prevWeekStr)
+      .eq('week_start', prevCountStr)
 
-    // Current Stock: Stock from when payroll was confirmed (most recent)
+    // Current Stock: Stock count that closed the period
     const { data: currStock } = await supabase
       .from('bodega_stock')
       .select('quantity, product_id, products(name, category, price_per_unit)')
       .eq('worker_id', employeeId)
-      .eq('week_start', confirmedWeekStart)
+      .eq('week_start', currCountStr)
 
     // Group stock by category and product name
     const groupStock = (stockData) => {

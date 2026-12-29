@@ -2,6 +2,8 @@
 import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue'
 import { supabase } from '@/lib/supabase'
 import { format } from 'date-fns'
+import { weekRange } from '@/lib/dateRanges'
+import { resolvePeriod } from '@/lib/payrollPeriod'
 
 // Money precision helper - PHP amounts are rounded to 2 decimals
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100
@@ -256,21 +258,9 @@ onBeforeUnmount(() => {
     })
 })
 
-// Calculate week range based on selected date
-const weekRange = computed(() => {
-    // Convention (must match existing DB data): for the selected date's week,
-    // start = the previous Saturday (stock-count day), end = the Friday before
-    // the next stock count. payouts.week_start stores the Saturday date.
-    const [y, m, d] = selectedWeek.value.split('-').map(Number)
-    const date = new Date(Date.UTC(y, m - 1, d))
-    const daysToSaturday = (6 - date.getUTCDay() + 7) % 7
-    const saturday = new Date(date)
-    saturday.setUTCDate(date.getUTCDate() + daysToSaturday)
-    const end = new Date(saturday); end.setUTCDate(saturday.getUTCDate() - 1)   // Friday
-    const start = new Date(saturday); start.setUTCDate(saturday.getUTCDate() - 7) // previous Saturday
-    const iso = (dt) => dt.toISOString().split('T')[0]
-    return { start: iso(start), end: iso(end) }
-})
+// Payroll period of the rows on screen. loadData() replaces it together with
+// workers; the plain Sat-Fri week only stands in until the first load lands.
+const period = ref({ ...weekRange(selectedWeek.value), days: 7 })
 
 // --- derived lists ---------------------------------------------------------
 const searchedWorkers = computed(() => {
@@ -347,7 +337,12 @@ const weekLabel = computed(() => {
             day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'
         })
     }
-    return `${fmt(weekRange.value.start)} to ${fmt(weekRange.value.end)}`
+    return `${fmt(period.value.start)} to ${fmt(period.value.end)}`
+})
+// Only set when the period is not a regular 7-day week
+const daysNote = computed(() => {
+    const { days } = period.value
+    return days === 7 ? '' : `${days} ${days === 1 ? 'day' : 'days'}`
 })
 
 function loanHint(worker) {
@@ -629,14 +624,19 @@ async function fetchTotalSavings(worker_id) {
 }
 
 // Load workers and their payroll data
+let latestLoadId = 0
+
 async function loadData() {
+    // Loads can overlap (quick date changes): only the newest may touch state.
+    const loadId = ++latestLoadId
     isLoading.value = true
     error.value = null
 
     try {
-        // Calculate week dates first to ensure they're available throughout the function
-        const weekStartStr = weekRange.value.start  // Saturday (payout week_start)
-        const weekEndStr = weekRange.value.end       // Friday
+        // Resolve the period first to ensure its dates are available throughout the function
+        const loadedPeriod = await resolvePeriod(supabase, selectedWeek.value)
+        const weekStartStr = loadedPeriod.start  // Previous count date (payout week_start)
+        const weekEndStr = loadedPeriod.end      // Day before the current count
 
         // The returns query filters on a timestamp column, so the upper bound has
         // to be exclusive on the day AFTER weekEnd to keep the final day's rows.
@@ -647,15 +647,8 @@ async function loadData() {
             return dt.toISOString().split('T')[0]
         })()
 
-        // Stock logic: Use selectedWeek directly for current stock
-        // - Current stock: Use selectedWeek.value (the exact date picked by user)
-        // - Previous stock: Exactly 7 days before current stock
-        const currentStockDate = selectedWeek.value  // Use selected date directly for current stock
-
-        const [sy, sm, sd] = currentStockDate.split('-').map(Number)
-        const prevStockDate = new Date(Date.UTC(sy, sm - 1, sd))
-        prevStockDate.setUTCDate(prevStockDate.getUTCDate() - 7)  // Go back exactly 7 days
-        const prevWeekStr = prevStockDate.toISOString().split('T')[0]
+        const currentStockDate = loadedPeriod.count
+        const prevWeekStr = loadedPeriod.prevCount
 
         // 1. Get all active workers
         const { data: workersData, error: workersError } = await supabase
@@ -747,7 +740,7 @@ async function loadData() {
             return acc
         }, {})
 
-        // 5. Get previous stock (at previous Saturday)
+        // 5. Get previous stock (at previous count)
         const { data: prevStock, error: prevError } = await supabase
             .from('bodega_stock')
             .select('*, products(name, category, price_per_unit), workers(name)')
@@ -756,7 +749,7 @@ async function loadData() {
         // Use only exact week_start match for previous stock
         const previousStock = prevStock || []
 
-        // 6. Get current stock (at selected date)
+        // 6. Get current stock (at current count)
         const { data: currentStock, error: currentStockError } = await supabase
             .from('bodega_stock')
             .select('*, products(name, category, price_per_unit), workers(name)')
@@ -850,7 +843,7 @@ async function loadData() {
         }
 
         // Process workers data
-        workers.value = await Promise.all(workersData.map(async (worker) => {
+        const loadedWorkers = await Promise.all(workersData.map(async (worker) => {
             const existingPayout = payoutsData?.find(p => p.employee_id === worker.id)
             const workerReturns = returnsByWorker[worker.id] || { as_repair_worker: [], as_worker: [] }
 
@@ -1128,13 +1121,17 @@ async function loadData() {
             return workerData
         }))
 
+        if (loadId !== latestLoadId) return
+        period.value = loadedPeriod
+        workers.value = loadedWorkers
+
         // Pre-fill suggested deductions and settle on the single net formula.
         hydrateRows()
     } catch (err) {
         console.error('Error loading data:', err)
-        error.value = err.message
+        if (loadId === latestLoadId) error.value = err.message
     } finally {
-        isLoading.value = false
+        if (loadId === latestLoadId) isLoading.value = false
     }
 }
 
@@ -1210,7 +1207,9 @@ async function reopenWorker(worker) {
                     <div
                         class="flex items-center justify-between gap-5 border-b border-white/[0.07] bg-[#0d1214] px-[22px] py-[18px]">
                         <div class="flex flex-col gap-[3px]">
-                            <div class="text-[18px] font-black -tracking-[0.01em]">Weekly payout — {{ weekLabel }}</div>
+                            <div class="text-[18px] font-black -tracking-[0.01em]">Weekly payout — {{ weekLabel }}
+                                <span v-if="daysNote" class="ml-1 text-[12px] font-bold text-white/40">{{ daysNote }}</span>
+                            </div>
                             <div class="text-[12px] text-white/40">
                                 {{ committedCount }} of {{ workers.length }} committed · pieces come from Bodega Stock,
                                 hours are entered here
@@ -1609,7 +1608,7 @@ async function reopenWorker(worker) {
                                 <div class="flex flex-col gap-[2px]">
                                     <div class="text-[16px] font-black -tracking-[0.01em]">Payroll review</div>
                                     <div class="text-[11.5px] text-white/40">
-                                        Week of {{ weekRange.start }} · {{ queuePos }} of {{ searchedWorkers.length }}
+                                        {{ period.start }} to {{ period.end }}<template v-if="daysNote"> · {{ daysNote }}</template> · {{ queuePos }} of {{ searchedWorkers.length }}
                                     </div>
                                 </div>
                                 <button @click="queueBack"
