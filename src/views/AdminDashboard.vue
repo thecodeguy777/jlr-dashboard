@@ -20,8 +20,8 @@
             <span class="mono text-[13.5px] font-semibold whitespace-nowrap">{{ rangeLabel }}</span>
             <span class="text-[10px] font-semibold tracking-[.08em] uppercase" :style="{ color: periodTagColor }">{{
               periodTag }}</span>
-            <input v-if="viewType === 'weekly'" id="week-ending" type="date" v-model="selectedSaturday"
-              @change="snapToSaturday" aria-label="Select week ending (Saturday)"
+            <input v-if="viewType === 'weekly'" id="week-ending" type="date" v-model="selectedDate"
+              aria-label="Select a date in the payroll period"
               class="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
             <input v-else id="month-select" type="month" v-model="selectedMonth" aria-label="Select month"
               class="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
@@ -247,7 +247,7 @@
           <div v-if="payoutCards.length" class="grid gap-2.5"
             style="grid-template-columns:repeat(auto-fit,minmax(292px,1fr))">
             <router-link v-for="person in payoutCards" :key="person.id"
-              :to="`/payout/${person.id}?week=${selectedSaturday}`" class="payout-card">
+              :to="payoutLink(person.id)" class="payout-card">
               <div class="flex items-baseline justify-between gap-2.5">
                 <div class="flex items-baseline gap-2 min-w-0">
                   <div class="text-[15px] font-semibold text-white truncate">{{ person.name }}</div>
@@ -272,7 +272,11 @@
         </div>
 
         <!-- Table -->
-        <div v-else-if="payoutView === 'table'" class="nb overflow-x-auto pb-1">
+        <div v-else-if="payoutView === 'table'" data-copy-image>
+          <div class="flex justify-end mb-2" data-html2canvas-ignore>
+            <CopyImageButton :caption="`Payout breakdown · ${rangeLabel}`" :filename="imageName('payout')" />
+          </div>
+          <div class="nb overflow-x-auto pb-1">
           <table class="payout-table">
             <thead>
               <tr>
@@ -284,10 +288,10 @@
             </thead>
             <tbody>
               <tr v-for="person in filteredPayoutBreakdown" :key="person.id" tabindex="0"
-                @click="$router.push(`/payout/${person.id}?week=${selectedSaturday}`)"
-                @keydown.enter="$router.push(`/payout/${person.id}?week=${selectedSaturday}`)">
+                @click="$router.push(payoutLink(person.id))"
+                @keydown.enter="$router.push(payoutLink(person.id))">
                 <td class="th-name font-semibold text-white">
-                  <router-link :to="`/payout/${person.id}?week=${selectedSaturday}`" class="hover:underline"
+                  <router-link :to="payoutLink(person.id)" class="hover:underline"
                     @click.stop>{{ person.name }}</router-link>
                 </td>
                 <td class="mono">{{ cell(person.gross) }}</td>
@@ -321,6 +325,7 @@
               </tr>
             </tfoot>
           </table>
+          </div>
         </div>
 
         <!-- Split (Group A / Group B) — preserved feature, restyled -->
@@ -362,8 +367,11 @@
           </div>
 
           <template v-for="grp in splitGroups" :key="grp.key">
-            <div v-if="grp.rows.length" class="flex flex-col gap-2.5">
-              <h3 class="text-[13px] font-semibold" :style="{ color: grp.accent }">{{ grp.name }}</h3>
+            <div v-if="grp.rows.length" data-copy-image class="flex flex-col gap-2.5">
+              <div class="flex items-center justify-between gap-3">
+                <h3 class="text-[13px] font-semibold" :style="{ color: grp.accent }">{{ grp.name }}</h3>
+                <CopyImageButton :caption="rangeLabel" :filename="imageName(grp.name)" />
+              </div>
               <div class="nb overflow-x-auto pb-1">
                 <table class="payout-table">
                   <thead>
@@ -376,10 +384,10 @@
                   </thead>
                   <tbody>
                     <tr v-for="person in grp.rows" :key="grp.key + '-' + person.id" tabindex="0"
-                      @click="$router.push(`/payout/${person.id}?week=${selectedSaturday}`)"
-                      @keydown.enter="$router.push(`/payout/${person.id}?week=${selectedSaturday}`)">
+                      @click="$router.push(payoutLink(person.id))"
+                      @keydown.enter="$router.push(payoutLink(person.id))">
                       <td class="th-name font-semibold text-white">
-                        <router-link :to="`/payout/${person.id}?week=${selectedSaturday}`" class="hover:underline"
+                        <router-link :to="payoutLink(person.id)" class="hover:underline"
                           @click.stop>{{ person.name }}</router-link>
                       </td>
                       <td class="mono">{{ cell(person.gross) }}</td>
@@ -437,11 +445,16 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { supabase } from '@/lib/supabase'
 import { localToday, weekRange, monthRange, addDaysStr } from '@/lib/dateRanges'
+import { resolveReportPeriod } from '@/lib/payrollPeriod'
+import CopyImageButton from '@/components/CopyImageButton.vue'
 
 const route = useRoute()
 const router = useRouter()
 
-const selectedSaturday = ref(localToday())
+const selectedDate = ref(localToday()) // Any date inside the weekly period
+// Weekly payroll period on screen, between two stock counts. fetchKPIs() sets
+// it; the plain Sat-Fri week only stands in until the first load.
+const period = ref({ ...weekRange(localToday()), count: weekRange(localToday()).saturday, days: 7 })
 const selectedMonth = ref(localToday().slice(0, 7)) // YYYY-MM format
 const viewType = ref('weekly') // 'weekly' or 'monthly'
 const loading = ref(false)
@@ -479,7 +492,6 @@ const VIEW_TYPES = ['weekly', 'monthly']
 const SALES_VIEWS = ['all', 'inhouse', 'subcon']
 const DEFAULT_VIEW_TYPE = 'weekly'
 const DEFAULT_SALES_VIEW = 'all'
-const defaultSaturday = weekRange(localToday()).saturday
 const defaultMonth = localToday().slice(0, 7)
 
 // Read once at setup — the refs drive all state from here on, so no route watcher.
@@ -492,7 +504,7 @@ function initFromQuery() {
 
   if (VIEW_TYPES.includes(view)) viewType.value = view
   if (typeof week === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(week)) {
-    selectedSaturday.value = weekRange(week).saturday
+    selectedDate.value = week
   }
   if (typeof month === 'string' && /^\d{4}-\d{2}$/.test(month)) {
     selectedMonth.value = month
@@ -506,8 +518,8 @@ function syncQuery() {
   if (viewType.value === DEFAULT_VIEW_TYPE) delete query.view
   else query.view = viewType.value
 
-  if (viewType.value === 'weekly' && selectedSaturday.value !== defaultSaturday) {
-    query.week = selectedSaturday.value
+  if (viewType.value === 'weekly' && selectedDate.value !== localToday()) {
+    query.week = selectedDate.value
   } else {
     delete query.week
   }
@@ -689,18 +701,21 @@ function totalColumnForGroup(group, key) {
   return sum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
-function snapToSaturday() {
-  selectedSaturday.value = weekRange(selectedSaturday.value).saturday
+// The payslip page looks payouts up by week_start, the period's first day.
+function payoutLink(id) {
+  const week = viewType.value === 'weekly' ? period.value.start : selectedDate.value
+  return `/payout/${id}?week=${week}`
 }
 
-function getRange() {
+async function getRange() {
   if (viewType.value === 'monthly') {
     const { start, end, prevStart, prevEnd } = monthRange(selectedMonth.value)
     return { start, end, lastStart: prevStart, lastEnd: prevEnd }
   }
 
-  // Weekly: the payroll week ending on the selected Saturday S is [S-7 .. S-1]
-  const { start, end, prevStart, prevEnd } = weekRange(selectedSaturday.value)
+  // Weekly: the payroll period runs between two stock counts
+  period.value = await resolveReportPeriod(supabase, selectedDate.value)
+  const { start, end, prevStart, prevEnd } = period.value
   return { start, end, lastStart: prevStart, lastEnd: prevEnd }
 }
 
@@ -806,13 +821,16 @@ function localDate(dateStr) {
   return new Date(String(dateStr).slice(0, 10) + 'T00:00:00')
 }
 
-const periodWord = computed(() => (viewType.value === 'weekly' ? 'week' : 'month'))
+const periodWord = computed(() => {
+  if (viewType.value === 'monthly') return 'month'
+  return period.value.days === 7 ? 'week' : 'period'
+})
 
 const rangeLabel = computed(() => {
   if (viewType.value === 'monthly') {
     return localDate(selectedMonth.value + '-01').toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
   }
-  const { start, end } = weekRange(selectedSaturday.value)
+  const { start, end, days } = period.value
   const s = localDate(start)
   const e = localDate(end)
   const sameYear = s.getFullYear() === e.getFullYear()
@@ -823,12 +841,13 @@ const rangeLabel = computed(() => {
   const right = sameMonth
     ? String(e.getDate())
     : e.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-  return `${left} – ${right}, ${e.getFullYear()}`
+  const note = days === 7 ? '' : ` · ${days} ${days === 1 ? 'day' : 'days'}`
+  return `${left} – ${right}, ${e.getFullYear()}${note}`
 })
 
 const isCurrentPeriod = computed(() => {
   if (viewType.value === 'monthly') return selectedMonth.value === localToday().slice(0, 7)
-  return selectedSaturday.value === weekRange(localToday()).saturday
+  return localToday() <= period.value.count
 })
 
 // No future periods.
@@ -838,7 +857,7 @@ const canGoNext = computed(() => !isCurrentPeriod.value)
 // from payoutBreakdown, which only ever holds confirmed payouts.
 const periodTag = computed(() => {
   if (isCurrentPeriod.value) {
-    if (viewType.value === 'weekly' && selectedSaturday.value === localToday()) return 'CUTOFF TODAY'
+    if (viewType.value === 'weekly' && period.value.count === localToday()) return 'CUTOFF TODAY'
     return 'CUTOFF'
   }
   return payoutBreakdown.value.length ? 'PAID' : 'NO PAYROLL'
@@ -858,7 +877,8 @@ function stepPeriod(dir) {
     const d = new Date(Date.UTC(y, m - 1 + dir, 1))
     selectedMonth.value = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`
   } else {
-    selectedSaturday.value = addDaysStr(selectedSaturday.value, 7 * dir)
+    // A period's first day is the count that closed the one before it
+    selectedDate.value = dir < 0 ? period.value.start : addDaysStr(period.value.count, 1)
   }
   expandedCategories.value = new Set()
 }
@@ -1075,6 +1095,13 @@ const splitGroups = computed(() => [
   { key: 'a', name: groupAName.value || 'Group A', accent: '#93c5fd', rows: groupAPayoutBreakdown.value },
   { key: 'b', name: groupBName.value || 'Group B', accent: '#d8b4fe', rows: groupBPayoutBreakdown.value }
 ])
+
+function imageName(name) {
+  const dates = viewType.value === 'monthly'
+    ? selectedMonth.value
+    : `${period.value.start}-to-${period.value.end}`
+  return `${name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${dates}`
+}
 
 function scrollToPayout() {
   payoutSection.value?.scrollIntoView({
@@ -1349,9 +1376,31 @@ async function fetchAllTimeSavings() {
   return total
 }
 
+let isFetching = false
+let refetch = false
+
+// One load at a time, repeated if the period changed meanwhile, so figures of
+// two periods never mix.
 async function fetchKPIs() {
+  refetch = true
+  if (isFetching) return
+  isFetching = true
+  try {
+    while (refetch) {
+      refetch = false
+      await loadKPIs()
+    }
+  } catch (err) {
+    console.error('Error loading dashboard:', err)
+    loading.value = false
+  } finally {
+    isFetching = false
+  }
+}
+
+async function loadKPIs() {
   loading.value = true
-  const { start, end, lastStart, lastEnd } = getRange()
+  const { start, end, lastStart, lastEnd } = await getRange()
 
   // Fetch cash tracker data with last week for comparisons
   await fetchCashTrackerData(start, end, lastStart, lastEnd)
@@ -1408,8 +1457,6 @@ async function fetchKPIs() {
     .lte('week_start', end)
 
   totalSalaries.value = payouts?.reduce((sum, p) => sum + (p.net_total || 0), 0) || 0
-
-  const confirmedDay = selectedSaturday.value
 
   // One query spans the current AND previous period (same trick as deliveries):
   // the previous period's net total feeds the hero card's profit delta.
@@ -1600,9 +1647,12 @@ async function fetchKPIs() {
 }
 
 
-watch(selectedSaturday, async () => {
+watch(selectedDate, async (date) => {
+  if (!date) {
+    selectedDate.value = localToday() // date input was cleared
+    return
+  }
   if (viewType.value === 'weekly') {
-    snapToSaturday()
     syncQuery()
     await fetchKPIs()
   }
@@ -1624,10 +1674,7 @@ watch(salesView, () => {
   syncQuery()
 })
 
-onMounted(() => {
-  snapToSaturday()
-  fetchKPIs()
-})
+onMounted(fetchKPIs)
 </script>
 
 <style scoped>

@@ -92,5 +92,12 @@ function prepareClone(clone, caption) {
     // Cards have their own padding, <details> don't
     line.className = `text-xs text-white/60 ${isDetails ? 'px-4 pb-3' : 'mb-3'}`
     clone.prepend(line)
+    // Bare tables would otherwise touch the edge of the picture
+    if (!isDetails && getComputedStyle(clone).paddingLeft === '0px') clone.style.padding = '16px'
   }
+
+  // A table wider than its scroll area would be cut off at the card's edge
+  const hidden = Math.max(0, ...[...clone.querySelectorAll('table')]
+    .map(table => table.offsetWidth - table.parentElement.clientWidth))
+  if (hidden) clone.style.minWidth = `${clone.offsetWidth + hidden}px`
 }
